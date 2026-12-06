@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tanques 3D</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  body{margin:0;background:#1d2327;color:#e8e6df;font:14px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center}
+  #view{position:relative;width:min(1100px,98vw);margin-top:12px;border-radius:8px;overflow:hidden;box-shadow:0 4px 20px #0008}
+  #view canvas{display:block}
+  #overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;pointer-events:none}
+  #big{font:900 clamp(48px,9vw,110px) system-ui;color:#fff;text-shadow:0 4px 0 #0006,0 0 30px #0008;letter-spacing:2px}
+  #overBtns{pointer-events:auto}#overBtns[hidden]{display:none}
+  .row{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+  .btn{font:800 20px system-ui;padding:12px 30px;border-radius:12px;border:0;cursor:pointer;color:#fff;transition:transform .12s,filter .12s}
+  .btn:hover{filter:brightness(1.12);transform:translateY(-2px)}.btn:active{transform:translateY(1px)}
+  .btn:focus-visible,.card:focus-visible,.count:focus-visible{outline:3px solid #ffd54a;outline-offset:3px}
+  .primary{background:#2f7de1;box-shadow:0 5px 0 #1b4f95}
+  .ghost{background:#ffffff1f;box-shadow:inset 0 0 0 2px #ffffff55}
+  .big{font-size:30px;padding:16px 64px;letter-spacing:3px}
+  .pulse{animation:pulse 1.6s ease-in-out infinite}
+  @keyframes pulse{50%{transform:scale(1.06)}}
+  #menu{position:absolute;inset:0;display:grid;place-items:center;background:radial-gradient(circle at 50% 40%,#0b1a2a66,#0b1a2acc);backdrop-filter:blur(3px)}
+  #menu[hidden]{display:none}
+  #menu section{display:flex;flex-direction:column;align-items:center;gap:20px;text-align:center;padding:20px;animation:in .25s ease-out}
+  #menu section[hidden]{display:none}
+  @keyframes in{from{opacity:0;transform:translateY(12px)}}
+  #menu h1{margin:0;font:900 clamp(52px,10vw,112px)/1 system-ui;letter-spacing:6px;color:#fff;text-shadow:0 6px 0 #1b4f95,0 0 40px #2f7de1aa}
+  #menu h2{margin:0;font:800 clamp(28px,4vw,40px) system-ui;color:#fff}
+  .sub{margin:-6px 0 8px;font-size:18px;opacity:.85}.hint{margin:0;opacity:.7;font-size:14px}
+  .cards{display:flex;gap:16px;flex-wrap:wrap;justify-content:center}
+  .card{width:230px;padding:26px 18px;border-radius:16px;border:2px solid #ffffff40;background:#ffffff14;color:#fff;cursor:pointer;display:flex;flex-direction:column;gap:8px;transition:transform .12s,background .12s}
+  .card b{font:800 24px system-ui}.card span{opacity:.8;font-size:15px}
+  .card:hover:not(:disabled){background:#2f7de1;border-color:#2f7de1;transform:translateY(-3px)}
+  .card:disabled{opacity:.45;cursor:not-allowed}
+  .counts{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+  .count{width:56px;height:56px;border-radius:12px;border:2px solid #ffffff40;background:#ffffff14;color:#fff;font:800 24px system-ui;cursor:pointer}
+  .count[aria-checked=true]{background:#2f7de1;border-color:#fff;transform:scale(1.08)}
+  #menu h3{margin:6px 0 -6px;font:700 18px system-ui;color:#fff;opacity:.9}
+  .size{width:auto;min-width:110px;padding:0 14px;display:flex;flex-direction:column;justify-content:center;height:62px;line-height:1.1}
+  .size small{font:600 13px system-ui;opacity:.8}
+  .field{display:flex;align-items:center;gap:12px;font:800 22px system-ui;color:#fff}
+  .field input{font:600 20px system-ui;padding:10px 14px;width:min(300px,60vw);border-radius:10px;border:2px solid #ffffff55;background:#0b1a2a99;color:#fff;outline:none}
+  .field input:focus{border-color:#ffd54a}
+  .swatches{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+  .swatch{width:40px;height:40px;border-radius:50%;border:3px solid #ffffff33;cursor:pointer;transition:transform .12s}
+  .swatch:hover{transform:scale(1.1)}.swatch[aria-checked=true]{border-color:#fff;transform:scale(1.18);box-shadow:0 0 0 3px #0005}
+  .swatch:focus-visible{outline:3px solid #ffd54a;outline-offset:3px}
+  #tankPreview{width:300px;height:190px;border-radius:16px;background:radial-gradient(circle at 50% 70%,#ffffff40,#ffffff08 70%);box-shadow:inset 0 0 0 2px #ffffff30}
+  .btn:disabled{opacity:.45;cursor:not-allowed;filter:none;transform:none}
+  .btn.sm{font-size:16px;padding:8px 16px}
+  .rlist{display:flex;flex-direction:column;gap:10px;width:min(520px,86vw);max-height:300px;overflow:auto}
+  .room{display:flex;align-items:center;gap:14px;padding:12px 16px;border-radius:12px;background:#ffffff14;border:2px solid #ffffff30;text-align:left;color:#fff}
+  .room>div{flex:1;display:flex;flex-direction:column}.room b{font-size:18px}.room small{opacity:.75}
+  .pill{font:700 13px system-ui;padding:3px 9px;border-radius:99px;background:#ffffff26;color:#fff;margin-left:6px}.pill.you{background:#2f7de1}
+  .plist{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,260px));gap:8px}
+  .plist li{white-space:nowrap;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:10px;background:#ffffff14;color:#fff;font:700 17px system-ui;animation:in .3s}
+  .demo{color:#ffd54a;opacity:.9}
+  .chips{display:flex;gap:8px;min-height:26px}
+  .plist .chip{width:20px;height:20px;flex:none}
+  .chip{width:26px;height:26px;border-radius:7px;box-shadow:0 3px 0 #0005;animation:in .2s}
+  #hud{position:absolute;left:14px;top:10px;font:bold 20px system-ui;color:#fff;text-shadow:0 2px 4px #000a;white-space:pre}
+  #help{margin:10px;opacity:.85;text-align:center;line-height:1.7}
+  kbd{background:#333b40;border:1px solid #556;border-radius:4px;padding:1px 6px}
+</style>
+</head>
+<body>
+<div id="view">
+  <div id="hud"></div>
+  <div id="overlay"><div id="big"></div>
+    <div id="overBtns" class="row" hidden><button class="btn primary" id="restart">Restart</button><button class="btn ghost" id="toMenu">Menú</button></div>
+  </div>
+  <div id="menu">
+    <section data-screen="start">
+      <h1>TANQUES</h1><p class="sub">Arena de todos contra todos</p>
+      <button class="btn primary big pulse" data-go="mode">START</button>
+      <p class="hint">o pulsa <kbd>Enter</kbd></p>
+    </section>
+    <section data-screen="mode" hidden>
+      <h2>Elige modo</h2>
+      <div class="cards">
+        <button class="card" data-go="bots"><b>Single player</b><span>Tú contra tanques con IA</span></button>
+        <button class="card" data-go="profile"><b>Multiplayer</b><span>Juega online con más gente</span></button>
+      </div>
+      <button class="btn ghost" data-go="start">← Atrás</button>
+    </section>
+    <section data-screen="bots" hidden>
+      <h2>Single player</h2>
+      <h3>Rivales</h3>
+      <div class="counts" id="counts" role="radiogroup" aria-label="Número de rivales"></div>
+      <div class="chips" id="chips"></div>
+      <h3>Tamaño del mapa</h3>
+      <div class="counts" id="sizes" role="radiogroup" aria-label="Tamaño del mapa"></div>
+      <div class="row"><button class="btn ghost" data-go="mode">← Atrás</button><button class="btn primary" id="play">Jugar</button></div>
+      <p class="hint"><kbd>←</kbd><kbd>→</kbd> rivales · <kbd>↑</kbd><kbd>↓</kbd> mapa · <kbd>Enter</kbd> jugar · <kbd>Esc</kbd> atrás</p>
+    </section>
+    <section data-screen="profile" hidden>
+      <h2>Multiplayer</h2>
+      <label class="field"><span>Name:</span><input id="pname" maxlength="14" placeholder="Tu nombre" autocomplete="off" spellcheck="false"></label>
+      <div class="swatches" id="swatches" role="radiogroup" aria-label="Color del tanque"></div>
+      <canvas id="tankPreview" width="300" height="190"></canvas>
+      <div class="row"><button class="btn ghost" data-go="mode">← Atrás</button><button class="btn primary" id="ready">READY</button></div>
+    </section>
+    <section data-screen="online" hidden>
+      <h2>¡Hola, <span id="hello"></span>!</h2>
+      <div class="cards">
+        <button class="card" data-go="create"><b>Crear partida</b><span>Tú eres el anfitrión</span></button>
+        <button class="card" data-go="join"><b>Unirse a partida</b><span>Elige una de la lista</span></button>
+      </div>
+      <p class="hint" id="netStatus" aria-live="polite"></p>
+      <button class="btn ghost" data-go="profile">← Atrás</button>
+    </section>
+    <section data-screen="create" hidden>
+      <h2>Crear partida</h2>
+      <label class="field"><span>Nombre:</span><input id="rname" maxlength="24" autocomplete="off" spellcheck="false"></label>
+      <h3>Tamaño del mapa</h3>
+      <div class="counts" id="rsizes" role="radiogroup" aria-label="Tamaño del mapa"></div>
+      <div class="row"><button class="btn ghost" data-go="online">← Atrás</button><button class="btn primary" id="createBtn">Crear</button></div>
+    </section>
+    <section data-screen="join" hidden>
+      <h2>Unirse a partida</h2>
+      <div class="rlist" id="roomList"></div>
+      <div class="row"><button class="btn ghost" data-go="online">← Atrás</button><button class="btn ghost" id="refresh">↻ Actualizar</button></div>
+    </section>
+    <section data-screen="lobby" hidden>
+      <h2 id="lobbyName"></h2><p class="sub" id="lobbyInfo"></p>
+      <ul class="plist" id="lobbyPlayers"></ul>
+      <p class="hint" id="lobbyHint"></p>
+      <div class="row"><button class="btn ghost" data-go="online">Salir</button><button class="btn primary big" id="goBtn">GO</button></div>
+    </section>
+  </div>
+</div>
+<div id="help">
+  <kbd>W</kbd><kbd>S</kbd> adelante / atrás · <kbd>A</kbd><kbd>D</kbd> desplazarse a los lados · <kbd>O</kbd><kbd>P</kbd> girar torreta<br>
+  <kbd>Espacio</kbd> disparo recto (lo paran los muros) · <kbd>L</kbd> disparo en parábola (pasa por encima de los muros y cae en el círculo rojo)<br>Tras cada disparo: 2,5 s de recarga y 1 s sin poder moverte · Cada tanque aguanta 3 impactos
+</div>
+<script>
+'use strict';
+// ===== CONFIG: todos los números ajustables en un sitio =====
+const CFG = {
+  W: 560, H: 560, STEP: 1 / 60, countdown: 3,
+  tank:  { r: 18, speed: 35, turnSpeed: 0.8, barrel: 30, hullTurn: 7, hp: 3 },   // hp: aguanta 3 tiros
+  shot:  { speed: 240, life: 2.5, dmg: 1, r: 6 },               // r: tamaño de ambas bolas
+  lob:   { range: 190, flight: 1.2, peak: 80, splash: 40, dmg: 1, windup: 0.3 },     // windup: el cañón sube antes de lanzar
+  fire:  { cd: 2.5, stun: 1 },     // cooldown compartido y parálisis al disparar
+  wallH: 24,
+};
+CFG.lob.angle = Math.atan(4 * CFG.lob.peak / CFG.lob.range);   // ángulo de salida de la parábola
+
+// ===== MAP: nivel como datos (fácil de cambiar o añadir otros) =====
+// Solo se define un cuarto del mapa (arriba-izquierda); se refleja en X e Y para que sea simétrico.
+const mirror4 = ([x, y, w, h]) => [[x, y, w, h], [CFG.W - x - w, y, w, h], [x, CFG.H - y - h, w, h], [CFG.W - x - w, CFG.H - y - h, w, h]];
+const uniq = list => [...new Map(list.map(r => [r.join(), r])).values()];
+// Mapas cuadrados: size = lado; quad = muros del cuarto superior izquierdo [x, y, w, h].
+const MAPS = {
+  S: { name: 'Pequeño', size: 560,  quad: [[110, 130, 70, 22], [90, 250, 22, 60]] },
+  M: { name: 'Mediano', size: 760,  quad: [[140, 150, 90, 22], [290, 90, 22, 80], [70, 340, 70, 22]] },
+  L: { name: 'Grande',  size: 1000, quad: [[160, 170, 110, 22], [160, 170, 22, 90], [380, 110, 22, 90], [90, 420, 90, 22], [470, 470, 60, 60]] },
+};
+const MAP = { key: 'S', walls: [], spawns: [] };
+function loadMap(key) {   // cambia el mapa activo (CFG.W/H, muros y puntos de salida)
+  const m = MAPS[key], S = m.size, c = S / 2, e = 60, mid = 40;
+  CFG.W = CFG.H = S;
+  Object.assign(MAP, { key, walls: uniq(m.quad.flatMap(mirror4)),
+    spawns: [[e, S - e], [S - e, e], [S - e, S - e], [e, e], [c, mid], [c, S - mid], [mid, c], [S - mid, c]]   // id = índice; 0 = jugador
+      .map(([x, y]) => ({ x, y })) });
+}
+loadMap('S');
+
+// ===== UTIL =====
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const dist2 = (ax, ay, bx, by) => (ax - bx) ** 2 + (ay - by) ** 2;
+const circleRect = (x, y, r, [rx, ry, rw, rh]) => dist2(x, y, clamp(x, rx, rx + rw), clamp(y, ry, ry + rh)) < r * r;
+const hitsWall = (x, y, r) => MAP.walls.some(w => circleRect(x, y, r, w));
+const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+const clearLine = (ax, ay, bx, by, r) => { // ¿línea libre de muros?
+  const n = Math.ceil(Math.hypot(bx - ax, by - ay) / 8);
+  for (let i = 1; i < n; i++) if (hitsWall(ax + (bx - ax) * i / n, ay + (by - ay) * i / n, r)) return false;
+  return true;
+};
+
+// ===== STATE: objetos planos y serializables (listo para red) =====
+const State = {
+  create(bots = 3, phase = 'countdown', roster = []) {   // roster: [{name, color}] opcional por id
+    return { t: 0, nextId: 1, map: MAP.key, tanks: MAP.spawns.slice(0, bots + 1).map((s, i) => ({ ...State.tank(i, s), ...roster[i] && { name: roster[i].name, color: roster[i].color } })), shots: [], fx: [], score: {},
+             phase, timer: CFG.countdown, winner: null };   // phase: menu | countdown | play | over
+  },
+  tank(id, s) {
+    const aim = Math.atan2(CFG.H / 2 - s.y, CFG.W / 2 - s.x);   // mirando al centro
+    return { id, team: id ? 'b' + id : 'p1', sx: s.x, sy: s.y, x: s.x, y: s.y, aim, hull: aim,
+             hp: CFG.tank.hp, dead: 0, cd: 0, stun: 0, windup: 0, pitch: 0 };
+  },
+};
+
+// ===== INPUT: los controladores producen "intenciones" (teclado ahora, bot/red después) =====
+const emptyIntent = () => ({ mx: 0, my: 0, turn: 0, fire: false, lob: false });
+const Keyboard = (() => {
+  const down = new Set();
+  const GAME_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyO', 'KeyP', 'KeyL', 'Space'];
+  addEventListener('keydown', e => { if (GAME_KEYS.includes(e.code) && !['BUTTON', 'INPUT'].includes(document.activeElement.tagName)) e.preventDefault(); down.add(e.code); });
+  addEventListener('keyup', e => down.delete(e.code));
+  addEventListener('blur', () => down.clear());
+  const k = c => down.has(c) ? 1 : 0;
+  return { intent: () => ({ mx: k('KeyD') - k('KeyA'), my: k('KeyS') - k('KeyW'), turn: k('KeyP') - k('KeyO'),
+                            fire: !!k('Space'), lob: !!k('KeyL') }) };
+})();
+
+// ===== BOTS: IA = otro controlador que produce intenciones (todos contra todos) =====
+const Bot = () => {
+  const mem = { err: 0, strafe: Math.random() < 0.5 ? 1 : -1, switchAt: 0, detourUntil: 0, lx: 0, ly: 0, stuck: 0 };
+  return (s, id) => {
+    const I = emptyIntent(), me = s.tanks[id];
+    if (me.dead || s.phase !== 'play') return I;
+    const foes = s.tanks.filter(t => t.id !== id && !t.dead);
+    if (!foes.length) return I;
+    const T = foes.reduce((a, b) => dist2(me.x, me.y, a.x, a.y) <= dist2(me.x, me.y, b.x, b.y) ? a : b);  // el más cercano
+    const d = Math.hypot(T.x - me.x, T.y - me.y), los = clearLine(me.x, me.y, T.x, T.y, CFG.shot.r);
+    const diff = angDiff(Math.atan2(T.y - me.y, T.x - me.x) + mem.err, me.aim);   // err: puntería imperfecta
+    I.turn = Math.abs(diff) > 0.03 ? Math.sign(diff) : 0;
+    const want = los ? 200 : CFG.lob.range;               // con visión: distancia media; sin ella: alcance de parábola
+    I.my = d > want + 25 ? -1 : d < want - 25 ? 1 : 0;
+    if (s.t > mem.switchAt) { mem.strafe *= -1; mem.switchAt = s.t + 1.5 + Math.random() * 2; mem.err = (Math.random() - 0.5) * 0.3; }
+    I.mx = los || s.t < mem.detourUntil ? mem.strafe : 0;
+    const busy = me.stun > 0 || me.windup > 0;
+    if (!busy && (I.mx || I.my) && dist2(me.x, me.y, mem.lx, mem.ly) < 0.05) {      // atascado: rodear
+      if ((mem.stuck += CFG.STEP) > 0.4) { mem.strafe *= -1; mem.detourUntil = s.t + 1.2; mem.stuck = 0; }
+    } else mem.stuck = 0;
+    mem.lx = me.x; mem.ly = me.y;
+    if (Math.abs(diff) < 0.08 && me.cd === 0 && Math.random() < 0.04) {             // pequeño tiempo de reacción
+      if (los) I.fire = true; else if (Math.abs(d - CFG.lob.range) < CFG.lob.splash) I.lob = true;
+    }
+    return I;
+  };
+};
+
+// ===== WEAPONS =====
+const Weapons = {
+  fireShot(s, t) {
+    const d = CFG.tank.r + 6, c = Math.cos(t.aim), n = Math.sin(t.aim);
+    s.shots.push({ id: s.nextId++, kind: 'shot', owner: t.id, x: t.x + c * d, y: t.y + n * d,
+                   vx: c * CFG.shot.speed, vy: n * CFG.shot.speed, life: CFG.shot.life });
+    Weapons.afterFire(t);
+  },
+  afterFire(t) { t.cd = CFG.fire.cd; t.stun = CFG.fire.stun; },
+  lobTarget: t => [clamp(t.x + Math.cos(t.aim) * CFG.lob.range, 0, CFG.W), clamp(t.y + Math.sin(t.aim) * CFG.lob.range, 0, CFG.H)],
+  fireLob(s, t) {
+    const [tx, ty] = Weapons.lobTarget(t);
+    const L = CFG.tank.barrel * Math.cos(CFG.lob.angle), x0 = t.x + Math.cos(t.aim) * L, y0 = t.y + Math.sin(t.aim) * L;
+    s.shots.push({ id: s.nextId++, kind: 'lob', owner: t.id, x0, y0, tx, ty, x: x0, y: y0,
+                   h0: CFG.tank.barrel * Math.sin(CFG.lob.angle), z: 0, age: 0 });  // sale de la punta del cañón
+    Weapons.afterFire(t);
+  },
+  damage(s, t, dmg, by) {
+    if (t.dead || s.phase === 'over') return;
+    t.hp -= dmg;
+    if (t.hp <= 0) {
+      t.dead = 1; s.fx.push({ kind: 'boom', x: t.x, y: t.y, r: 40, age: 0, life: 0.6 });
+      const killer = s.tanks.find(k => k.id === by);
+      if (killer && killer.id !== t.id) s.score[killer.team] = (s.score[killer.team] || 0) + 1;
+    }
+  },
+  explode(s, x, y, owner) {
+    s.fx.push({ kind: 'boom', x, y, r: CFG.lob.splash, age: 0, life: 0.4 });
+    for (const t of s.tanks)
+      if (t.id !== owner && dist2(x, y, t.x, t.y) < (CFG.lob.splash + CFG.tank.r) ** 2) Weapons.damage(s, t, CFG.lob.dmg, owner);
+  },
+};
+
+// ===== SIM: un paso determinista: step(state, intents{id:intent}, dt) =====
+const Sim = {
+  step(s, intents, dt) {
+    s.t += dt;
+    if (s.phase === 'menu') return;
+    if (s.phase === 'countdown') { if ((s.timer -= dt) <= 0) Object.assign(s, { phase: 'play', timer: 0 }); }
+    else if (s.phase === 'play') {
+      s.timer += dt;
+      for (const t of s.tanks) Sim.tank(s, t, { ...emptyIntent(), ...intents[t.id] }, dt);
+      const alive = s.tanks.filter(t => !t.dead);
+      if (alive.length <= 1) Object.assign(s, { phase: 'over', winner: alive[0] ? alive[0].id : null });
+    }
+    for (const p of s.shots) (p.kind === 'shot' ? Sim.shot : Sim.lob)(s, p, dt);
+    s.shots = s.shots.filter(p => !p.gone);
+    for (const f of s.fx) f.age += dt;
+    s.fx = s.fx.filter(f => f.age < f.life);
+  },
+  tank(s, t, I, dt) {
+    if (t.dead) return;
+    t.cd = Math.max(0, t.cd - dt); t.stun = Math.max(0, t.stun - dt);
+    const lifting = t.windup > 0 || (t.stun > 0 && t.lastLob);                  // cañón arriba al lanzar
+    t.pitch += clamp((lifting ? CFG.lob.angle : 0) - t.pitch, -6 * dt, 6 * dt);
+    if (t.windup > 0 && (t.windup -= dt) <= 0) { t.windup = 0; Weapons.fireLob(s, t); }
+    if (t.stun > 0 || t.windup > 0) return;                                     // paralizado
+    const len = Math.hypot(I.mx, I.my) || 1, v = CFG.tank.speed * dt, r = CFG.tank.r;
+    const f = -I.my / len * v, sd = I.mx / len * v, c = Math.cos(t.aim), n = Math.sin(t.aim); // relativo a la torreta
+    const dx = c * f - n * sd, dy = n * f + c * sd;
+    Sim.move(s, t, 'x', dx, r);
+    Sim.move(s, t, 'y', dy, r);
+    if (dx || dy) { // el cuerpo gira hacia donde se mueve
+      const diff = Math.atan2(Math.sin(Math.atan2(dy, dx) - t.hull), Math.cos(Math.atan2(dy, dx) - t.hull));
+      t.hull += clamp(diff, -CFG.tank.hullTurn * dt, CFG.tank.hullTurn * dt);
+    }
+    t.aim += I.turn * CFG.tank.turnSpeed * dt;
+    if (t.cd > 0) return;
+    if (I.fire) { t.lastLob = false; Weapons.fireShot(s, t); }
+    else if (I.lob) { t.lastLob = true; t.windup = CFG.lob.windup; }
+  },
+  move(s, t, axis, d, r) { // eje a eje para deslizar por las paredes
+    if (!d) return;
+    const old = t[axis];
+    t[axis] = clamp(old + d, r, (axis === 'x' ? CFG.W : CFG.H) - r);
+    if (hitsWall(t.x, t.y, r) || s.tanks.some(o => o !== t && !o.dead && dist2(t.x, t.y, o.x, o.y) < (2 * r) ** 2)) t[axis] = old;
+  },
+  shot(s, p, dt) {
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    if ((p.life -= dt) <= 0 || p.x < 0 || p.y < 0 || p.x > CFG.W || p.y > CFG.H || hitsWall(p.x, p.y, CFG.shot.r)) {
+      p.gone = true; s.fx.push({ kind: 'spark', x: p.x, y: p.y, r: 10, age: 0, life: 0.2 }); return;
+    }
+    const hit = s.tanks.find(t => t.id !== p.owner && !t.dead && dist2(p.x, p.y, t.x, t.y) < (CFG.tank.r + CFG.shot.r) ** 2);
+    if (hit) { p.gone = true; Weapons.damage(s, hit, CFG.shot.dmg, p.owner); s.fx.push({ kind: 'spark', x: p.x, y: p.y, r: 14, age: 0, life: 0.25 }); }
+  },
+  lob(s, p, dt) {
+    const k = Math.min(1, (p.age += dt) / CFG.lob.flight);
+    p.x = p.x0 + (p.tx - p.x0) * k; p.y = p.y0 + (p.ty - p.y0) * k; p.z = p.h0 * (1 - k) + 4 * CFG.lob.peak * k * (1 - k);
+    if (k >= 1 || (p.z < CFG.wallH && hitsWall(p.x, p.y, 2))) { p.gone = true; Weapons.explode(s, p.x, p.y, p.owner); }
+  },
+};
+
+// ===== RENDER 3D (Three.js): solo lee el estado, nunca lo cambia =====
+// Mundo: x del sim -> x 3D, y del sim -> z 3D, altura -> y 3D. Centro de la arena en el origen.
+const Render = (() => {
+  const $ = id => document.getElementById(id), view = $('view'), hud = $('hud'), big = $('big'), overBtns = $('overBtns');
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+  view.prepend(renderer.domElement);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color('#8fc7e8'); scene.fog = new THREE.Fog('#8fc7e8', 1400, 2600);
+  const camera = new THREE.PerspectiveCamera(45, CFG.W / CFG.H, 10, 4000);
+  const CAM = { back: 150, up: 105, ahead: 120, lookUp: 15, smooth: 8 };   // cámara en 3ª persona
+  const camLook = new THREE.Vector3();
+  const P = (x, y) => [x - CFG.W / 2, y - CFG.H / 2];         // sim -> plano 3D
+  const mat = c => new THREE.MeshLambertMaterial({ color: c });
+  const box = (w, h, d, c) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(c)); m.castShadow = m.receiveShadow = true; return m; };
+
+  // Luces
+  scene.add(new THREE.HemisphereLight('#ffffff', '#8a7a55', 0.65));
+  const sun = new THREE.DirectionalLight('#fff3dd', 0.85);
+  sun.position.set(-300, 700, 300); sun.castShadow = true;
+  Object.assign(sun.shadow.camera, { near: 10, far: 2000 });
+  sun.shadow.mapSize.set(2048, 2048); scene.add(sun);
+
+  // Suelo, borde y muros (desde MAP)
+  const outer = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), mat('#6e9b4f'));
+  outer.rotation.x = -Math.PI / 2; outer.position.y = -1; scene.add(outer);
+  let level = null, levelKey = null;
+  function buildLevel() {   // se reconstruye al cambiar de mapa
+    if (level) scene.remove(level);
+    level = new THREE.Group(); levelKey = MAP.key; scene.add(level);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(CFG.W, CFG.H), mat('#c4a86c'));
+    ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; level.add(ground);
+    for (const [x, y, w, h] of [[-20, -20, CFG.W + 40, 20], [-20, CFG.H, CFG.W + 40, 20], [-20, 0, 20, CFG.H], [CFG.W, 0, 20, CFG.H]])
+      addWall(x, y, w, h, 16, '#9c8a68');
+    for (const [x, y, w, h] of MAP.walls) addWall(x, y, w, h, CFG.wallH, '#8b6b4a');
+    const half = CFG.W / 2 + 60;
+    Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half }); sun.shadow.camera.updateProjectionMatrix();
+  }
+  function addWall(x, y, w, h, H, c) { const m = box(w, H, h, c); const [px, pz] = P(x + w / 2, y + h / 2); m.position.set(px, H / 2, pz); level.add(m); }
+
+  // Tanques
+  const COLORS = { p1: '#2f7de1', b1: '#d94040', b2: '#3fae4f', b3: '#e0b020', b4: '#9b59d0', b5: '#ef7f2a', b6: '#2bb5b5', b7: '#e85a9c' };
+  const tankColor = t => t.color || COLORS[t.team] || '#d04545';
+  function tankModel(c) {   // modelo compartido por la partida y la vista previa del perfil
+    const r = CFG.tank.r, g = new THREE.Group();
+    for (const s of [-1, 1]) { const tr = box(r * 2.1, 10, 9, '#2a2a2a'); tr.position.set(0, 5, s * (r - 4)); g.add(tr); }
+    const hull = box(r * 1.9, 12, r * 1.5, c); hull.position.y = 12; g.add(hull);
+    const turret = new THREE.Group(); turret.position.y = 20; g.add(turret);
+    const dome = new THREE.Mesh(new THREE.CylinderGeometry(9, 11, 9, 16), mat(c)); dome.castShadow = true; turret.add(dome);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, r + 12, 10), mat('#333'));
+    const pivot = new THREE.Group(); turret.add(pivot);                         // pivote para levantar el cañón
+    barrel.rotation.z = Math.PI / 2; barrel.position.x = (r + 12) / 2; barrel.castShadow = true; pivot.add(barrel);
+    const paint = col => { hull.material.color.set(col); dome.material.color.set(col); };
+    return { g, turret, pivot, paint };
+  }
+  function makeTank(t) {
+    const { g, turret, pivot, paint } = tankModel(tankColor(t));
+    const hpBg = new THREE.Mesh(new THREE.PlaneGeometry(40, 5), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.5 }));
+    const hp = new THREE.Mesh(new THREE.PlaneGeometry(40, 5), new THREE.MeshBasicMaterial({ color: '#5c5' }));
+    const bar = new THREE.Group(); hp.position.z = 0.5; bar.add(hpBg, hp); scene.add(g, bar);
+    return { g, turret, pivot, hp, bar, paint, color: tankColor(t) };
+  }
+  const aimRing = new THREE.Mesh(new THREE.RingGeometry(CFG.lob.splash - 3, CFG.lob.splash, 40),
+                                 new THREE.MeshBasicMaterial({ color: '#c22', transparent: true, opacity: 0.8 }));
+  aimRing.rotation.x = -Math.PI / 2; aimRing.position.y = 1; scene.add(aimRing);
+
+  // Proyectiles y efectos: se sincronizan por id; los que ya no existen se quitan
+  const shotGeo = new THREE.SphereGeometry(1, 12, 10), shotMat = mat('#222'), fxGeo = new THREE.SphereGeometry(1, 16, 12);
+  const meshes = { tank: new Map(), shot: new Map() }, fxPool = [];
+  function sync(map, list, make, update) {
+    const seen = new Set();
+    for (const o of list) { seen.add(o.id); if (!map.has(o.id)) map.set(o.id, make(o)); update(map.get(o.id), o); }
+    for (const [id, m] of map) if (!seen.has(id)) { scene.remove(m.g || m); map.delete(id); }
+  }
+
+  let lastT = performance.now();
+  function followCamera(me) {
+    const now = performance.now(), k = 1 - Math.exp(-CAM.smooth * Math.min(0.1, (now - lastT) / 1000)); lastT = now;
+    const [x, z] = P(me.x, me.y), c = Math.cos(me.aim), n = Math.sin(me.aim);
+    camera.position.lerp(new THREE.Vector3(x - c * CAM.back, CAM.up, z - n * CAM.back), k);
+    camLook.lerp(new THREE.Vector3(x + c * CAM.ahead, CAM.lookUp, z + n * CAM.ahead), k);
+    camera.lookAt(camLook);
+  }
+  function orbitCamera(s) {   // en el menú la cámara gira despacio sobre la arena
+    const a = s.t * 0.15, R = CFG.W * 0.85;
+    camera.position.set(Math.cos(a) * R, CFG.W * 0.6, Math.sin(a) * R); camLook.set(0, 0, 0); camera.lookAt(camLook);
+  }
+  function resize() {
+    const w = view.clientWidth, h = Math.min(w * 0.65, innerHeight - 110);   // ventana fija, no depende del mapa
+    renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
+  }
+  new ResizeObserver(resize).observe(view); resize();
+
+  draw.colors = COLORS;
+  draw.preview = canvas => {   // tanque girando en 3/4 para el perfil multiplayer
+    const r2 = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true }); r2.setPixelRatio(Math.min(2, devicePixelRatio));
+    const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(30, canvas.width / canvas.height, 1, 500);
+    sc.add(new THREE.HemisphereLight('#ffffff', '#556', 0.8)); const l = new THREE.DirectionalLight('#fff', 0.7); l.position.set(-60, 120, 80); sc.add(l);
+    const t = tankModel(COLORS.p1); sc.add(t.g); t.turret.rotation.y = 0.35; t.pivot.rotation.z = 0.12;
+    cam.position.set(70, 55, 80); cam.lookAt(0, 12, 0);
+    (function spin() { if (canvas.offsetParent) { t.g.rotation.y += 0.008; r2.render(sc, cam); } requestAnimationFrame(spin); })();
+    return { setColor: c => t.paint(c) };
+  };
+  return draw;
+  function draw(s, localId) {
+    if (levelKey !== MAP.key) buildLevel();
+    sync(meshes.tank, s.tanks, makeTank, (m, t) => {
+      if (m.color !== tankColor(t)) m.paint(m.color = tankColor(t));
+      m.g.visible = m.bar.visible = !(t.dead > 0) && t.id !== localId;
+      if (t.id === localId) m.g.visible = !(t.dead > 0);
+      const [x, z] = P(t.x, t.y); m.g.position.set(x, 0, z); m.g.rotation.y = -t.hull; m.turret.rotation.y = t.hull - t.aim; m.pivot.rotation.z = t.pitch;
+      m.bar.position.set(x, 46, z); m.bar.quaternion.copy(camera.quaternion);
+      const k = Math.max(0, t.hp / CFG.tank.hp); m.hp.scale.x = k || 0.001; m.hp.position.x = -20 * (1 - k);
+      m.hp.material.color.set(t.hp > 1 ? '#5c5' : '#e53');
+    });
+    sync(meshes.shot, s.shots, p => { const m = new THREE.Mesh(shotGeo, shotMat); m.castShadow = true; m.scale.setScalar(CFG.shot.r); scene.add(m); return m; },
+      (m, p) => { const [x, z] = P(p.x, p.y); m.position.set(x, p.kind === 'shot' ? 20 : 20 + p.z, z); });
+    fxPool.forEach(m => (m.visible = false));
+    s.fx.forEach((f, i) => {
+      const m = fxPool[i] || (fxPool[i] = scene.add(new THREE.Mesh(fxGeo, new THREE.MeshBasicMaterial({ transparent: true }))).children.at(-1));
+      const k = f.age / f.life, [x, z] = P(f.x, f.y);
+      m.visible = true; m.position.set(x, 18, z); m.scale.setScalar(f.r * (0.4 + 0.6 * k));
+      m.material.color.set(f.kind === 'boom' ? '#ff8c1e' : '#ffe678'); m.material.opacity = 1 - k;
+    });
+    const me = s.tanks.find(t => t.id === localId), menu = s.phase === 'menu';
+    hud.hidden = menu;
+    if (menu) { aimRing.visible = false; big.textContent = ''; overBtns.hidden = true; orbitCamera(s); renderer.render(scene, camera); return; }
+    aimRing.visible = !me.dead; aimRing.material.opacity = me.cd ? 0.25 : 0.8;   // dónde caerá la parábola
+    { const [x, z] = P(...Weapons.lobTarget(me)); aimRing.position.x = x; aimRing.position.z = z; }
+    followCamera(me);
+    hud.textContent = `Vida: ${Math.max(0, me.hp)}   ·   Rivales: ${s.tanks.filter(t => t.id !== localId && !t.dead).length}`;
+    const msg = me.dead ? 'YOU LOSE!' : s.phase === 'over' ? 'YOU WIN!' : s.phase === 'countdown' ? String(Math.ceil(s.timer))
+              : s.timer < 0.8 ? 'GO!' : '';
+    if (big.textContent !== msg) big.textContent = msg;
+    overBtns.hidden = !(me.dead || s.phase === 'over');
+    renderer.render(scene, camera);
+  };
+})();
+
+// ===== MENU: pantallas START -> modo -> número de rivales =====
+const Menu = (() => {
+  const $ = id => document.getElementById(id), root = $('menu'), MAX_BOTS = MAP.spawns.length - 1;
+  const screens = [...root.querySelectorAll('section')];
+  const SIZES = Object.keys(MAPS);
+  let current = 'start', bots = 3, size = 'S', onPlay = () => {}, onPreview = () => {};
+  try { bots = clamp(+localStorage.getItem('tanques.bots') || 3, 1, MAX_BOTS); size = MAPS[localStorage.getItem('tanques.map')] ? localStorage.getItem('tanques.map') : 'S'; } catch {}
+  function setSize(k) {
+    size = k;
+    for (const b of $('sizes').children) b.setAttribute('aria-checked', b.dataset.k === k);
+    onPreview(opts());
+  }
+  const opts = () => ({ bots, map: size });
+  $('sizes').innerHTML = SIZES.map(k => `<button class="count size" role="radio" data-k="${k}">${k}<small>${MAPS[k].name}</small></button>`).join('');
+  $('sizes').onclick = e => { const b = e.target.closest('[data-k]'); if (b) setSize(b.dataset.k); };
+  const BACK = { mode: 'start', bots: 'mode', profile: 'mode', online: 'profile', create: 'online', join: 'online', lobby: 'online' };
+  const enterHooks = {}, leaveHooks = {};
+  function go(name) {
+    if (name !== current && leaveHooks[current]) leaveHooks[current]();
+    if (enterHooks[name]) enterHooks[name]();
+    current = name;
+    for (const s of screens) s.hidden = s.dataset.screen !== name;
+    const sec = root.querySelector(`[data-screen="${name}"]`), first = sec.querySelector(name === 'bots' ? '#play' : 'input, button:not(:disabled)');
+    first && first.focus();
+  }
+  function setBots(n) {
+    bots = clamp(n, 1, MAX_BOTS); onPreview(opts());
+    for (const b of $('counts').children) b.setAttribute('aria-checked', +b.dataset.n === bots);
+    $('chips').innerHTML = Array.from({ length: bots + 1 }, (_, i) =>
+      `<i class="chip" style="background:${Render.colors[i ? 'b' + i : 'p1']}" title="${i ? 'Bot ' + i : 'Tú'}"></i>`).join('');
+  }
+  $('counts').innerHTML = Array.from({ length: MAX_BOTS }, (_, i) =>
+    `<button class="count" role="radio" data-n="${i + 1}">${i + 1}</button>`).join('');
+  $('counts').onclick = e => e.target.dataset.n && setBots(+e.target.dataset.n);
+  setSize(size);
+  root.onclick = e => { const g = e.target.closest('[data-go]'); if (g) go(g.dataset.go); };
+  function play() {
+    try { localStorage.setItem('tanques.bots', bots); localStorage.setItem('tanques.map', size); } catch {}
+    root.hidden = true; document.activeElement.blur(); onPlay(opts());
+  }
+  $('play').onclick = play;
+  addEventListener('keydown', e => {
+    if (root.hidden) return;
+    if (e.key === 'Escape') { if (BACK[current]) go(BACK[current]); }
+    else if (e.key === 'Enter' && e.target.tagName === 'INPUT') { const b = e.target.closest('section').querySelector('.primary:not(:disabled):not([hidden])'); b && b.click(); }
+    else if (current === 'start' && e.key === 'Enter') { e.preventDefault(); go('mode'); }
+    else if (current === 'bots' && e.key === 'ArrowRight') setBots(bots + 1);
+    else if (current === 'bots' && e.key === 'ArrowLeft') setBots(bots - 1);
+    else if (current === 'bots' && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault(); setSize(SIZES[clamp(SIZES.indexOf(size) + (e.key === 'ArrowDown' ? 1 : -1), 0, SIZES.length - 1)]);
+    }
+  });
+  setBots(bots);
+  return { show(play, preview) { onPlay = play; onPreview = preview; root.hidden = false; go('start'); }, opts, go,
+           hide() { root.hidden = true; document.activeElement.blur(); },
+           onEnter: (s, f) => { enterHooks[s] = f; }, current: () => current, onLeave: (s, f) => { leaveHooks[s] = f; } };
+})();
+
+// ===== NET: interfaz de red. De momento es una simulación local (DemoNet) para probar los menús.
+// En la fase 3 se sustituye por un cliente WebSocket con los mismos métodos y eventos.
+const PALETTE = ['#2f7de1', '#d94040', '#3fae4f', '#e0b020', '#9b59d0', '#ef7f2a', '#2bb5b5', '#e85a9c'];
+const bus = { l: {}, on(ev, f) { (this.l[ev] = this.l[ev] || []).push(f); }, emit(ev, d) { (this.l[ev] || []).forEach(f => f(d)); } };
+const DemoNet = (() => {
+  const NAMES = ['Lola', 'Max', 'Nube', 'Toro', 'Kiwi', 'Rayo', 'Pixel', 'Bruma'];
+  const pick = a => a[Math.floor(Math.random() * a.length)];
+  const fakePlayer = used => ({ name: pick(NAMES.filter(n => !used.some(p => p.name === n))),
+                                color: PALETTE.find(c => !used.some(p => p.color === c)) || pick(PALETTE) });
+  const fakeRoom = (name, map, n) => { const players = []; while (players.length < n) players.push(fakePlayer(players));
+    players[0].host = true; return { id: Math.random().toString(36).slice(2, 8), name, map, players }; };
+  const rooms = [fakeRoom('Duelo rápido', 'S', 1), fakeRoom('Los del barrio', 'M', 3), fakeRoom('Arena gigante', 'L', 2)];
+  const emit = (ev, d) => bus.emit(ev, d);
+  let room = null, timer = null;
+  const stop = () => { clearInterval(timer); clearTimeout(timer); };
+  return {
+    MAX: 8, mode: 'demo', connect: () => Promise.resolve(), sendInput() {}, sendState() {},
+    listRooms: () => Promise.resolve(rooms.map(r => ({ ...r, players: [...r.players] }))),
+    createRoom(name, map, me) {
+      room = { id: 'mine', name, map, players: [{ ...me, host: true, you: true }] }; rooms.push(room); emit('room', room);
+      timer = setInterval(() => { if (room.players.length < 4) { room.players.push(fakePlayer(room.players)); emit('room', room); } }, 2500);
+    },
+    joinRoom(id, me) {
+      room = rooms.find(r => r.id === id); if (!room) return;
+      room.players.push({ ...me, you: true }); emit('room', room);
+      timer = setTimeout(() => this.start(), 6000);   // en la demo el anfitrión falso pulsa GO solo
+    },
+    leave() { stop(); if (room) { room.players = room.players.filter(p => !p.you); if (room.id === 'mine') rooms.splice(rooms.indexOf(room), 1); } room = null; },
+    start() { stop(); const r = { ...room, players: [...room.players] }; this.leave(); emit('start', r); },
+  };
+})();
+// Cliente real: misma interfaz que DemoNet, hablando con server.js por WebSocket
+const WsNet = url => {
+  let ws, myId, pendingList = null;
+  const tx = m => ws && ws.readyState === 1 && ws.send(JSON.stringify(m, (k, v) => typeof v === 'number' ? Math.round(v * 100) / 100 : v));
+  const mark = r => ({ ...r, players: r.players.map(p => ({ ...p, you: p.id === myId })) });
+  const handle = m => {
+    if (m.t === 'rooms' && pendingList) { pendingList(m.rooms); pendingList = null; }
+    else if (m.t === 'room') bus.emit('room', mark(m.room));
+    else if (m.t === 'start') bus.emit('start', mark(m.room));
+    else if (m.t === 'input') bus.emit('input', m);
+    else if (m.t === 'state') bus.emit('state', m.s);
+    else if (m.t === 'left') bus.emit('left', m.id);
+    else if (m.t === 'closed') bus.emit('closed', 'El anfitrión ha cerrado la partida.');
+    else if (m.t === 'error') bus.emit('error', m.msg);
+  };
+  return {
+    MAX: 8, mode: 'online',
+    connect: () => new Promise((ok, fail) => {
+      if (ws && ws.readyState === 1) return ok();
+      ws = new WebSocket(url);
+      const to = setTimeout(() => { ws.close(); fail(); }, 75000);   // Render gratis puede tardar ~1 min en despertar
+      ws.onmessage = e => { const m = JSON.parse(e.data); if (m.t === 'hello') { myId = m.id; clearTimeout(to); ok(); } else handle(m); };
+      ws.onerror = () => { clearTimeout(to); fail(); };
+      ws.onclose = () => bus.emit('closed', 'Se ha perdido la conexión con el servidor.');
+    }),
+    listRooms: () => new Promise(ok => { pendingList = ok; tx({ t: 'list' }); }),
+    createRoom: (name, map, me) => tx({ t: 'create', name, map, me }),
+    joinRoom: (id, me) => tx({ t: 'join', id, me }),
+    leave: () => tx({ t: 'leave' }),
+    start: () => tx({ t: 'start' }),
+    sendInput: i => tx({ t: 'input', i }),
+    sendState: s => tx({ t: 'state', s }),
+  };
+};
+// Dirección del servidor. Vacía = el mismo sitio desde el que se abre el juego (así funciona en Render).
+// Para jugar online abriendo el HTML en local, pon aquí la URL, p. ej. 'wss://tanques.onrender.com'.
+const SERVER_URL = '';
+const WS_URL = SERVER_URL || (/^https?:$/.test(location.protocol) && !/claude|anthropic|usercontent/.test(location.hostname) ? location.origin.replace(/^http/, 'ws') : '');
+let Net = DemoNet;   // Online.connect() pasa a WsNet si el servidor responde
+
+// ===== ONLINE: pantallas de perfil, crear, unirse y sala =====
+const Online = (() => {
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+  let me = { name: '', color: PALETTE[0] }, roomMap = 'S', isHost = false, onStart = () => {}, live = null;
+  const status = (txt, demo) => { $('netStatus').textContent = txt; $('netStatus').classList.toggle('demo', !!demo); };
+  async function connect() {   // intenta el servidor real; si no hay, se queda en modo demo
+    if (Net.mode === 'online' || !WS_URL) return status(Net.mode === 'online' ? '' : 'Modo demo: sin servidor, las salas y los jugadores son simulados.', Net.mode !== 'online');
+    status('Conectando con el servidor… (si estaba dormido puede tardar hasta 1 minuto)');
+    for (const b of document.querySelectorAll('[data-screen="online"] .card')) b.disabled = true;
+    try { live = live || WsNet(WS_URL); await live.connect(); Net = live; status(''); }
+    catch { status('No se pudo conectar con el servidor. Modo demo activado.', true); }
+    for (const b of document.querySelectorAll('[data-screen="online"] .card')) b.disabled = false;
+  }
+  Menu.onEnter('online', connect);
+  try { Object.assign(me, JSON.parse(localStorage.getItem('tanques.me')) || {}); } catch {}
+  const preview = Render.preview($('tankPreview'));
+  // Perfil
+  $('swatches').innerHTML = PALETTE.map(c => `<button class="swatch" role="radio" data-c="${c}" style="background:${c}" aria-label="Color ${c}"></button>`).join('');
+  function setColor(c) { me.color = c; preview.setColor(c); for (const b of $('swatches').children) b.setAttribute('aria-checked', b.dataset.c === c); }
+  $('swatches').onclick = e => e.target.dataset.c && setColor(e.target.dataset.c);
+  $('pname').value = me.name;
+  const validName = () => $('pname').value.trim().length > 0;
+  $('pname').oninput = () => { $('ready').disabled = !validName(); };
+  $('ready').disabled = !validName(); setColor(me.color);
+  $('ready').onclick = () => {
+    me.name = $('pname').value.trim().slice(0, 14);
+    try { localStorage.setItem('tanques.me', JSON.stringify(me)); } catch {}
+    $('hello').textContent = me.name; Menu.go('online');
+  };
+  // Crear
+  $('rsizes').innerHTML = Object.keys(MAPS).map(k => `<button class="count size" role="radio" data-k="${k}">${k}<small>${MAPS[k].name}</small></button>`).join('');
+  function setRoomMap(k) { roomMap = k; for (const b of $('rsizes').children) b.setAttribute('aria-checked', b.dataset.k === k); }
+  $('rsizes').onclick = e => { const b = e.target.closest('[data-k]'); if (b) setRoomMap(b.dataset.k); };
+  setRoomMap('S');
+  Menu.onEnter('create', () => { if (!$('rname').value) $('rname').value = `Sala de ${me.name}`; });
+  $('createBtn').onclick = () => { Net.createRoom($('rname').value.trim() || `Sala de ${me.name}`, roomMap, me); Menu.go('lobby'); };
+  // Unirse
+  async function refresh() {
+    $('roomList').innerHTML = '<p class="hint">Buscando partidas…</p>';
+    const rooms = await Net.listRooms();
+    $('roomList').innerHTML = rooms.length ? rooms.map(r => {
+      const full = r.players.length >= Net.MAX, host = r.players.find(p => p.host);
+      return `<div class="room"><div><b>${esc(r.name)}</b><small>Anfitrión: ${esc(host ? host.name : '?')} · Mapa ${r.map}</small></div>
+        <span class="pill">${r.players.length}/${Net.MAX}</span><button class="btn primary sm" data-join="${esc(r.id)}" ${full ? 'disabled' : ''}>${full ? 'Llena' : 'Unirse'}</button></div>`;
+    }).join('') : '<p class="hint">No hay partidas creadas. ¡Crea tú una!</p>';
+  }
+  Menu.onEnter('join', refresh);
+  $('refresh').onclick = refresh;
+  $('roomList').onclick = e => { const id = e.target.dataset.join; if (id) { Net.joinRoom(id, me); Menu.go('lobby'); } };
+  // Sala (se actualiza en tiempo real con el evento 'room')
+  bus.on('room', r => {
+    isHost = !!r.players[0].you;
+    $('lobbyName').textContent = r.name;
+    $('lobbyInfo').textContent = `Mapa ${r.map} (${MAPS[r.map].name}) · ${r.players.length}/${Net.MAX} jugadores`;
+    $('lobbyPlayers').innerHTML = r.players.map(p => `<li class="pjoin"><i class="chip" style="background:${p.color}"></i>${esc(p.name)}
+      ${p.host ? '<span class="pill">Anfitrión</span>' : ''}${p.you ? '<span class="pill you">Tú</span>' : ''}</li>`).join('');
+    $('goBtn').hidden = !isHost; $('goBtn').disabled = r.players.length < 2;
+    $('lobbyHint').textContent = isHost ? (r.players.length < 2 ? 'Esperando a que entre alguien…' : 'Pulsa GO cuando estéis todos.')
+                                        : 'Esperando a que el anfitrión pulse GO…';
+  });
+  $('goBtn').onclick = () => Net.start();
+  Menu.onLeave('lobby', () => Net.leave());
+  bus.on('start', r => onStart({ map: r.map, roster: r.players, localId: r.players.findIndex(p => p.you), online: Net.mode === 'online' }));
+  bus.on('error', msg => { status(msg, true); Menu.go('online'); });
+  bus.on('closed', msg => { if (Menu.current() === 'lobby') { Menu.go('online'); status(msg, true); } });
+  return { onStart(f) { onStart = f; }, status };
+})();
+
+// ===== GAME: bucle con timestep fijo =====
+const Game = (() => {
+  let state, controllers, acc = 0, last = performance.now(), localId = 0, mode = 'local', remote = {}, roster = [], tick = 0;
+  // Controladores por id de tanque: teclado para el jugador, IA para el resto (fase 3: jugadores remotos).
+  // mode: local (contra IA) | host (simula y envía el estado) | client (envía teclas y pinta el estado recibido)
+  function start({ bots, map, roster: r, localId: lid = 0, online = false }) {
+    loadMap(map); roster = r || []; localId = lid; remote = {};
+    mode = online ? (lid === 0 ? 'host' : 'client') : 'local';
+    state = State.create(r ? r.length - 1 : bots, 'countdown', r);
+    controllers = Object.fromEntries(state.tanks.map(t => [t.id, t.id === localId ? Keyboard.intent
+      : mode === 'host' ? () => remote[t.id] || emptyIntent() : Bot()]));
+    document.getElementById('restart').hidden = mode !== 'local';
+  }
+  bus.on('input', m => { const i = roster.findIndex(p => p.id === m.id); if (mode === 'host' && i > 0) remote[i] = m.i; });
+  bus.on('left', id => { const i = roster.findIndex(p => p.id === id); if (i > 0) delete remote[i]; });
+  bus.on('state', s => { if (mode === 'client') state = s; });
+  bus.on('closed', () => { if (mode !== 'local' && state.phase !== 'over') { menu(); Online.status('El anfitrión ha cerrado la partida.', true); } });
+  function preview({ bots, map }) { const t = state ? state.t : 0; loadMap(map); state = State.create(bots, 'menu'); state.t = t; controllers = {}; }   // fondo del menú
+  let lastOpts;
+  function begin(o) { lastOpts = o; start(o); }
+  function menu() { if (mode !== 'local') Net.leave(); mode = 'local'; preview(Menu.opts()); Menu.show(begin, preview); }
+  // Demo online: los demás jugadores los controla la IA hasta que haya servidor
+  Online.onStart(o => { Menu.hide(); begin(o); });
+  menu();
+  document.getElementById('restart').onclick = e => { e.target.blur(); begin(lastOpts); };
+  document.getElementById('toMenu').onclick = e => { e.target.blur(); menu(); };
+  function frame(now) {
+    acc += Math.min(0.25, (now - last) / 1000); last = now;
+    while (acc >= CFG.STEP) {
+      acc -= CFG.STEP; tick++;
+      if (mode === 'client') { if (tick % 2 === 0) Net.sendInput(Keyboard.intent()); continue; }   // 30 Hz
+      const intents = {};
+      for (const id in controllers) intents[id] = controllers[id](state, +id);
+      Sim.step(state, intents, CFG.STEP);
+      if (mode === 'host' && tick % 2 === 0) Net.sendState(state);                                  // 30 Hz
+    }
+    Render(state, localId);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  return { get state() { return state; }, start, menu };
+})();
+</script>
+</body>
+</html>
