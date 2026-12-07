@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
 <title>Tanques 3D</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <style>
@@ -20,6 +21,8 @@
   #board td{padding:7px 10px}#board td:last-child,#board th:last-child{text-align:right;font-variant-numeric:tabular-nums}
   #board td:nth-child(2){display:flex;align-items:center;gap:8px}#board .chip{width:16px;height:16px;flex:none}
   #board tr.me{background:#2f7de155}#board tr.out{opacity:.45}#board small{opacity:.7}
+  #fsBtn{position:absolute;top:10px;right:68px;width:46px;height:46px;border-radius:12px;border:0;background:#0b1a2a99;color:#fff;font-size:24px}
+  :fullscreen #fsBtn{display:none}
   #tabBtn{position:absolute;top:10px;right:12px;width:46px;height:46px;border-radius:12px;border:0;background:#0b1a2a99;font-size:22px}
   #sub{font:800 22px system-ui;color:#fff;text-shadow:0 2px 6px #000a;margin-top:-10px}
   #overBtns:not([data-over=true]) #restart, #overBtns:not([data-over=true]) #waitHost{display:none}
@@ -106,7 +109,7 @@
 <div id="view">
   <div id="hud"></div>
   <div id="touch"><div id="stick"><div id="knob"></div></div>
-    <button id="tabBtn" aria-label="Ranking">🏆</button><div class="tbtns"><button data-btn="lob">Parábola</button><button data-btn="fire">Recto</button></div></div>
+    <button id="fsBtn" aria-label="Pantalla completa">⛶</button><button id="tabBtn" aria-label="Ranking">🏆</button><div class="tbtns"><button data-btn="lob">Parábola</button><button data-btn="fire">Recto</button></div></div>
   <div id="overlay"><div id="big"></div>
     <div id="sub"></div>
     <div id="board" hidden></div>
@@ -296,6 +299,15 @@ const Touch = (() => {
   const on = matchMedia('(pointer: coarse)').matches;
   if (!on) return { on, intent: emptyIntent, board: () => false };
   document.body.classList.add('touch');
+  // Pantalla completa (oculta la barra de la URL): el navegador solo deja pedirla tras un toque del jugador
+  const full = () => { const d = document.documentElement, f = d.requestFullscreen || d.webkitRequestFullscreen;
+    if (!f || document.fullscreenElement || document.webkitFullscreenElement) return;
+    Promise.resolve(f.call(d, { navigationUI: 'hide' })).then(() => screen.orientation?.lock?.('landscape')).catch(() => {}); };
+  addEventListener('pointerup', full, { once: true });
+  const fsBtn = document.getElementById('fsBtn');
+  if (!document.documentElement.requestFullscreen && !document.documentElement.webkitRequestFullscreen) fsBtn.hidden = true;   // iPhone: no lo permite
+  fsBtn.addEventListener('pointerdown', e => e.stopPropagation());
+  fsBtn.addEventListener('click', e => { e.stopPropagation(); full(); });
   const $ = id => document.getElementById(id), layer = $('touch'), base = $('stick'), knob = $('knob'), R = 50;
   let move = null, aim = null, mx = 0, my = 0, turn = 0;
   const taps = new Set(), dz = v => Math.abs(v) < 0.25 ? 0 : v;
