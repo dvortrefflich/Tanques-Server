@@ -196,14 +196,15 @@ const State = {
 // ===== INPUT: los controladores producen "intenciones" (teclado ahora, bot/red después) =====
 const emptyIntent = () => ({ mx: 0, my: 0, turn: 0, fire: false, lob: false });
 const Keyboard = (() => {
-  const down = new Set();
+  const down = new Set(), taps = new Set();   // taps: toques muy cortos que no deben perderse
   const GAME_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyO', 'KeyP', 'KeyL', 'Space'];
-  addEventListener('keydown', e => { if (GAME_KEYS.includes(e.code) && !['BUTTON', 'INPUT'].includes(document.activeElement.tagName)) e.preventDefault(); down.add(e.code); });
+  addEventListener('keydown', e => { if (GAME_KEYS.includes(e.code) && !['BUTTON', 'INPUT'].includes(document.activeElement.tagName)) e.preventDefault(); down.add(e.code); taps.add(e.code); });
   addEventListener('keyup', e => down.delete(e.code));
   addEventListener('blur', () => down.clear());
   const k = c => down.has(c) ? 1 : 0;
+  const tap = c => { const t = down.has(c) || taps.has(c); taps.delete(c); return t; };
   return { intent: () => ({ mx: k('KeyD') - k('KeyA'), my: k('KeyS') - k('KeyW'), turn: k('KeyP') - k('KeyO'),
-                            fire: !!k('Space'), lob: !!k('KeyL') }) };
+                            fire: tap('Space'), lob: tap('KeyL') }) };
 })();
 
 // ===== BOTS: IA = otro controlador que produce intenciones (todos contra todos) =====
@@ -385,6 +386,13 @@ const Render = (() => {
     const paint = col => { hull.material.color.set(col); dome.material.color.set(col); };
     return { g, turret, pivot, paint };
   }
+  function nameSprite(name) {   // texto del nombre como sprite (siempre mira a la cámara)
+    const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+    const x = c.getContext('2d'); x.font = 'bold 40px system-ui'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.lineWidth = 8; x.strokeStyle = '#000a'; x.strokeText(name, 128, 32); x.fillStyle = '#fff'; x.fillText(name, 128, 32);
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }));
+    s.scale.set(96, 24, 1); s.position.y = 16; return s;
+  }
   function makeTank(t) {
     const { g, turret, pivot, paint } = tankModel(tankColor(t));
     const hpBg = new THREE.Mesh(new THREE.PlaneGeometry(40, 5), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.5 }));
@@ -402,7 +410,7 @@ const Render = (() => {
   function sync(map, list, make, update) {
     const seen = new Set();
     for (const o of list) { seen.add(o.id); if (!map.has(o.id)) map.set(o.id, make(o)); update(map.get(o.id), o); }
-    for (const [id, m] of map) if (!seen.has(id)) { scene.remove(m.g || m); map.delete(id); }
+    for (const [id, m] of map) if (!seen.has(id)) { scene.remove(m.g || m); if (m.bar) scene.remove(m.bar); map.delete(id); }
   }
 
   let lastT = performance.now();
@@ -438,8 +446,12 @@ const Render = (() => {
     if (levelKey !== MAP.key) buildLevel();
     sync(meshes.tank, s.tanks, makeTank, (m, t) => {
       if (m.color !== tankColor(t)) m.paint(m.color = tankColor(t));
-      m.g.visible = m.bar.visible = !(t.dead > 0) && t.id !== localId;
-      if (t.id === localId) m.g.visible = !(t.dead > 0);
+      m.g.visible = m.bar.visible = !t.dead;
+      if (m.labelName !== t.name) {   // los meshes se reutilizan entre partidas: el nombre se actualiza aquí
+        if (m.label) m.bar.remove(m.label);
+        m.label = t.name ? nameSprite(t.name) : null; m.labelName = t.name; if (m.label) m.bar.add(m.label);
+      }
+      if (m.label) m.label.visible = t.id !== localId;   // nombre solo de los rivales (solo hay nombres en multiplayer)
       const [x, z] = P(t.x, t.y); m.g.position.set(x, 0, z); m.g.rotation.y = -t.hull; m.turret.rotation.y = t.hull - t.aim; m.pivot.rotation.z = t.pitch;
       m.bar.position.set(x, 46, z); m.bar.quaternion.copy(camera.quaternion);
       const k = Math.max(0, t.hp / CFG.tank.hp); m.hp.scale.x = k || 0.001; m.hp.position.x = -20 * (1 - k);
@@ -584,8 +596,8 @@ const WsNet = url => {
       ws.onclose = () => bus.emit('closed', 'Se ha perdido la conexión con el servidor.');
     }),
     listRooms: () => new Promise(ok => { pendingList = ok; tx({ t: 'list' }); }),
-    createRoom: (name, map, me) => tx({ t: 'create', name, map, me }),
-    joinRoom: (id, me) => tx({ t: 'join', id, me }),
+    createRoom: (name, map, me) => tx({ t: 'create', name, map, me, v: GAME_VERSION }),
+    joinRoom: (id, me) => tx({ t: 'join', id, me, v: GAME_VERSION }),
     leave: () => tx({ t: 'leave' }),
     start: () => tx({ t: 'start' }),
     sendInput: i => tx({ t: 'input', i }),
@@ -594,6 +606,7 @@ const WsNet = url => {
 };
 // Dirección del servidor. Vacía = el mismo sitio desde el que se abre el juego (así funciona en Render).
 // Para jugar online abriendo el HTML en local, pon aquí la URL, p. ej. 'wss://tanques.onrender.com'.
+const GAME_VERSION = '3';   // súbelo cuando cambie el protocolo: no se mezclan versiones en una partida
 const SERVER_URL = 'wss://tanques-server-wbpm.onrender.com';
 const WS_URL = SERVER_URL || (/^https?:$/.test(location.protocol) && !/claude|anthropic|usercontent/.test(location.hostname) ? location.origin.replace(/^http/, 'ws') : '');
 let Net = DemoNet;   // Online.connect() pasa a WsNet si el servidor responde
@@ -640,9 +653,9 @@ const Online = (() => {
     $('roomList').innerHTML = '<p class="hint">Buscando partidas…</p>';
     const rooms = await Net.listRooms();
     $('roomList').innerHTML = rooms.length ? rooms.map(r => {
-      const full = r.players.length >= Net.MAX, host = r.players.find(p => p.host);
+      const full = r.players.length >= Net.MAX, host = r.players.find(p => p.host), old = r.v !== undefined && r.v !== GAME_VERSION;
       return `<div class="room"><div><b>${esc(r.name)}</b><small>Anfitrión: ${esc(host ? host.name : '?')} · Mapa ${r.map}</small></div>
-        <span class="pill">${r.players.length}/${Net.MAX}</span><button class="btn primary sm" data-join="${esc(r.id)}" ${full ? 'disabled' : ''}>${full ? 'Llena' : 'Unirse'}</button></div>`;
+        <span class="pill">${r.players.length}/${Net.MAX}</span><button class="btn primary sm" data-join="${esc(r.id)}" ${full || old ? 'disabled' : ''}>${old ? 'Otra versión' : full ? 'Llena' : 'Unirse'}</button></div>`;
     }).join('') : '<p class="hint">No hay partidas creadas. ¡Crea tú una!</p>';
   }
   Menu.onEnter('join', refresh);

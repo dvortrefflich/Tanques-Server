@@ -17,7 +17,7 @@ let nextId = 1;
 const send = (ws, msg) => ws.readyState === 1 && ws.send(JSON.stringify(msg));
 const clean = (s, n) => String(s || '').replace(/[<>]/g, '').trim().slice(0, n);
 const COLOR = /^#[0-9a-f]{6}$/i;
-const publicRoom = r => ({ id: r.id, name: r.name, map: r.map, started: r.started,
+const publicRoom = r => ({ id: r.id, name: r.name, map: r.map, started: r.started, v: r.v,
   players: r.players.map((p, i) => ({ id: p.id, name: p.name, color: p.color, host: i === 0 })) });
 const lobbyList = () => [...rooms.values()].filter(r => !r.started).map(publicRoom);
 const broadcastRoom = r => r.players.forEach(p => send(p.ws, { t: 'room', room: publicRoom(r) }));
@@ -45,13 +45,14 @@ wss.on('connection', ws => {
       case 'list': return send(ws, { t: 'rooms', rooms: lobbyList() });
       case 'create': {
         leave(ws);
-        const room = { id: String(nextId++), name: clean(m.name, 24) || 'Partida', map: MAPS.includes(m.map) ? m.map : 'S', started: false, players: [] };
+        const room = { id: String(nextId++), name: clean(m.name, 24) || 'Partida', map: MAPS.includes(m.map) ? m.map : 'S', v: clean(m.v, 10), started: false, players: [] };
         rooms.set(room.id, room);
         return joinRoom(room);
       }
       case 'join': {
         const room = rooms.get(String(m.id));
         if (!room || room.started) return send(ws, { t: 'error', msg: 'Esa partida ya no está disponible.' });
+        if (room.v !== clean(m.v, 10)) return send(ws, { t: 'error', msg: 'Esa partida usa otra versión del juego. Recargad la página todos.' });
         if (room.players.length >= MAX_PLAYERS) return send(ws, { t: 'error', msg: 'La partida está llena.' });
         leave(ws); return joinRoom(room);
       }
