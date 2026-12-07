@@ -291,6 +291,12 @@ const Sim = {
     t.pitch += clamp((lifting ? CFG.lob.angle : 0) - t.pitch, -6 * dt, 6 * dt);
     if (t.windup > 0 && (t.windup -= dt) <= 0) { t.windup = 0; Weapons.fireLob(s, t); }
     if (t.stun > 0 || t.windup > 0) return;                                     // paralizado
+    Sim.drive(s, t, I, dt);
+    if (t.cd > 0) return;
+    if (I.fire) { t.lastLob = false; Weapons.fireShot(s, t); }
+    else if (I.lob) { t.lastLob = true; t.windup = CFG.lob.windup; }
+  },
+  drive(s, t, I, dt) {   // solo movimiento y torreta (el cliente online lo usa para predecir su propio tanque)
     const len = Math.hypot(I.mx, I.my) || 1, v = CFG.tank.speed * dt, r = CFG.tank.r;
     const f = -I.my / len * v, sd = I.mx / len * v, c = Math.cos(t.aim), n = Math.sin(t.aim); // relativo a la torreta
     const dx = c * f - n * sd, dy = n * f + c * sd;
@@ -301,15 +307,12 @@ const Sim = {
       t.hull += clamp(diff, -CFG.tank.hullTurn * dt, CFG.tank.hullTurn * dt);
     }
     t.aim += I.turn * CFG.tank.turnSpeed * dt;
-    if (t.cd > 0) return;
-    if (I.fire) { t.lastLob = false; Weapons.fireShot(s, t); }
-    else if (I.lob) { t.lastLob = true; t.windup = CFG.lob.windup; }
   },
   move(s, t, axis, d, r) { // eje a eje para deslizar por las paredes
     if (!d) return;
     const old = t[axis];
     t[axis] = clamp(old + d, r, (axis === 'x' ? CFG.W : CFG.H) - r);
-    if (hitsWall(t.x, t.y, r) || s.tanks.some(o => o !== t && !o.dead && dist2(t.x, t.y, o.x, o.y) < (2 * r) ** 2)) t[axis] = old;
+    if (hitsWall(t.x, t.y, r) || s.tanks.some(o => o.id !== t.id && !o.dead && dist2(t.x, t.y, o.x, o.y) < (2 * r) ** 2)) t[axis] = old;
   },
   shot(s, p, dt) {
     p.x += p.vx * dt; p.y += p.vy * dt;
@@ -591,7 +594,7 @@ const WsNet = url => {
 };
 // Dirección del servidor. Vacía = el mismo sitio desde el que se abre el juego (así funciona en Render).
 // Para jugar online abriendo el HTML en local, pon aquí la URL, p. ej. 'wss://tanques.onrender.com'.
-const SERVER_URL = '';
+const SERVER_URL = 'wss://tanques-server-wbpm.onrender.com';
 const WS_URL = SERVER_URL || (/^https?:$/.test(location.protocol) && !/claude|anthropic|usercontent/.test(location.hostname) ? location.origin.replace(/^http/, 'ws') : '');
 let Net = DemoNet;   // Online.connect() pasa a WsNet si el servidor responde
 
@@ -667,6 +670,9 @@ const Online = (() => {
 // ===== GAME: bucle con timestep fijo =====
 const Game = (() => {
   let state, controllers, acc = 0, last = performance.now(), localId = 0, mode = 'local', remote = {}, roster = [], tick = 0;
+  // Cliente online: predicción del tanque propio + interpolación del resto (menos lag)
+  let me = null, localCd = 0, localStun = 0, pressed = {}, snaps = [];
+  const POSE = ['x', 'y', 'aim', 'hull'], pose = t => Object.fromEntries(POSE.map(k => [k, t[k]]));
   // Controladores por id de tanque: teclado para el jugador, IA para el resto (fase 3: jugadores remotos).
   // mode: local (contra IA) | host (simula y envía el estado) | client (envía teclas y pinta el estado recibido)
   function start({ bots, map, roster: r, localId: lid = 0, online = false }) {
@@ -676,10 +682,40 @@ const Game = (() => {
     controllers = Object.fromEntries(state.tanks.map(t => [t.id, t.id === localId ? Keyboard.intent
       : mode === 'host' ? () => remote[t.id] || emptyIntent() : Bot()]));
     document.getElementById('restart').hidden = mode !== 'local';
+    me = pose(state.tanks[localId]); localCd = localStun = 0; pressed = {}; snaps = [];
   }
-  bus.on('input', m => { const i = roster.findIndex(p => p.id === m.id); if (mode === 'host' && i > 0) remote[i] = m.i; });
+  function clientStep(dt) {
+    const I = Keyboard.intent(), t = state.tanks[localId];
+    pressed.fire = pressed.fire || I.fire; pressed.lob = pressed.lob || I.lob;   // no perder toques cortos
+    localCd = Math.max(0, localCd - dt); localStun = Math.max(0, localStun - dt);
+    if (state.phase === 'play' && t && !t.dead) {
+      if ((I.fire || I.lob) && !localCd) { localCd = CFG.fire.cd; localStun = CFG.fire.stun + (I.fire ? 0 : CFG.lob.windup); }
+      if (!localStun) { const ghost = { ...t, ...me }; Sim.drive(state, ghost, I, dt); me = pose(ghost); }
+    }
+    if (tick % 2 === 0) { Net.sendInput({ fire: !!pressed.fire, lob: !!pressed.lob, p: me }); pressed = {}; }   // 30 Hz
+  }
+  function view() {   // pinta un paso por detrás, interpolando entre las dos últimas fotos del anfitrión
+    let v = state;
+    if (snaps.length === 2) {
+      const [a, b] = snaps, k = clamp((performance.now() - b.at) / Math.max(1, b.at - a.at), 0, 1);
+      const L = (x, y) => x + (y - x) * k, A = (x, y) => x + angDiff(y, x) * k;
+      v = { ...b.s,
+        tanks: b.s.tanks.map(tb => { const ta = a.s.tanks[tb.id]; return ta ? { ...tb, x: L(ta.x, tb.x), y: L(ta.y, tb.y), aim: A(ta.aim, tb.aim), hull: A(ta.hull, tb.hull), pitch: L(ta.pitch, tb.pitch) } : tb; }),
+        shots: b.s.shots.map(pb => { const pa = a.s.shots.find(p => p.id === pb.id); return pa ? { ...pb, x: L(pa.x, pb.x), y: L(pa.y, pb.y), z: L(pa.z || 0, pb.z || 0) } : pb; }) };
+    }
+    v.tanks = v.tanks.map(t => t.id === localId ? { ...t, ...me } : t);   // mi tanque: siempre la versión local
+    return v;
+  }
+  bus.on('input', m => {   // el anfitrión acepta la posición que manda cada jugador y ejecuta sus disparos
+    const i = roster.findIndex(p => p.id === m.id), t = state.tanks[i];
+    if (mode !== 'host' || i <= 0 || !t) return;
+    remote[i] = { fire: !!m.i.fire, lob: !!m.i.lob };
+    const p = m.i.p;
+    if (p && !t.dead && state.phase === 'play' && POSE.every(k => Number.isFinite(p[k])) && !hitsWall(p.x, p.y, CFG.tank.r - 2))
+      Object.assign(t, { x: clamp(p.x, 0, CFG.W), y: clamp(p.y, 0, CFG.H), aim: p.aim, hull: p.hull });
+  });
   bus.on('left', id => { const i = roster.findIndex(p => p.id === id); if (i > 0) delete remote[i]; });
-  bus.on('state', s => { if (mode === 'client') state = s; });
+  bus.on('state', s => { if (mode !== 'client') return; state = s; snaps = [...snaps, { s, at: performance.now() }].slice(-2); });
   bus.on('closed', () => { if (mode !== 'local' && state.phase !== 'over') { menu(); Online.status('El anfitrión ha cerrado la partida.', true); } });
   function preview({ bots, map }) { const t = state ? state.t : 0; loadMap(map); state = State.create(bots, 'menu'); state.t = t; controllers = {}; }   // fondo del menú
   let lastOpts;
@@ -694,13 +730,13 @@ const Game = (() => {
     acc += Math.min(0.25, (now - last) / 1000); last = now;
     while (acc >= CFG.STEP) {
       acc -= CFG.STEP; tick++;
-      if (mode === 'client') { if (tick % 2 === 0) Net.sendInput(Keyboard.intent()); continue; }   // 30 Hz
+      if (mode === 'client') { clientStep(CFG.STEP); continue; }
       const intents = {};
       for (const id in controllers) intents[id] = controllers[id](state, +id);
       Sim.step(state, intents, CFG.STEP);
       if (mode === 'host' && tick % 2 === 0) Net.sendState(state);                                  // 30 Hz
     }
-    Render(state, localId);
+    Render(mode === 'client' ? view() : state, localId);
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
