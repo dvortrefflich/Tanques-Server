@@ -13,7 +13,7 @@
   #overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;pointer-events:none}
   #big{font:900 clamp(48px,9vw,110px) system-ui;color:#fff;text-shadow:0 4px 0 #0006,0 0 30px #0008;letter-spacing:2px}
   #overBtns{pointer-events:auto;align-items:center}#overBtns[hidden]{display:none}
-  #overlay.over{justify-content:flex-start;padding-top:5%}
+  #overlay.over{justify-content:flex-start;padding:5% 0 16px;overflow-y:auto;pointer-events:auto;-webkit-overflow-scrolling:touch}#overlay.over>*{flex:none}
   #overlay.spec{justify-content:flex-end;padding-bottom:22px}#overlay.spec #big{font-size:clamp(40px,6vw,72px)}
   #board{pointer-events:none;background:#0b1a2ae6;border-radius:14px;padding:10px 16px;min-width:min(360px,90%);box-shadow:0 8px 30px #0008}
   #board.cover{position:absolute;inset:6% 12%;display:flex;align-items:flex-start;justify-content:center;padding-top:24px}
@@ -28,6 +28,13 @@
   body.ingame #exitBtn{display:block}body.touch #exitBtn{right:124px}:fullscreen body.touch #exitBtn{right:68px}
   #pause{position:absolute;inset:0;display:grid;place-items:center;background:#0b1a2a99;backdrop-filter:blur(2px)}#pause[hidden]{display:none}
   .pbox{display:flex;flex-direction:column;gap:12px;padding:20px 28px;border-radius:18px;background:#0b1a2ae6;box-shadow:0 8px 30px #0008;min-width:240px}
+  .audio{display:flex;flex-direction:column;gap:8px}.audrow{display:flex;align-items:center;gap:10px;color:#fff;font:600 15px system-ui}
+  .audrow button{width:40px;height:40px;flex:none;border-radius:10px;border:0;background:#ffffff1a;color:#fff;font-size:19px;cursor:pointer}
+  .audrow span{width:62px}.audrow input{flex:1;min-width:110px;accent-color:#2f7de1}.audrow b{width:38px;text-align:right;font-variant-numeric:tabular-nums}
+  [data-aud].off{opacity:.45;text-decoration:line-through}
+  #audioBtns{position:absolute;top:10px;right:12px;display:flex;flex-direction:column;align-items:flex-end;gap:8px;z-index:5}body.ingame #audioBtns{display:none}
+  #audioOpen{width:42px;height:42px;border-radius:12px;border:0;background:#0b1a2a99;color:#fff;font-size:20px;cursor:pointer}
+  #audioPanel{background:#0b1a2ae6;border-radius:14px;padding:12px 14px;box-shadow:0 8px 30px #0008;width:270px}#audioPanel[hidden]{display:none}
   .pbox h2{margin:0 0 4px;color:#fff;text-align:center;font:800 26px system-ui}
   body[data-role=client] #pCfg{display:none}
   #tabBtn{position:absolute;top:10px;right:12px;width:46px;height:46px;border-radius:12px;border:0;background:#0b1a2a99;font-size:22px}
@@ -97,7 +104,7 @@
   .botrow .count{width:44px;height:44px}.botrow b{min-width:22px}
   .opts{display:flex;flex-direction:column;align-items:center;gap:14px}
   .count:disabled{opacity:.5;cursor:default}
-  #modes .count{white-space:nowrap;width:auto}#nteams{padding-left:12px;border-left:1px solid #ffffff40}#nteams[hidden]{display:none}#nteams .count{width:48px}
+  #modes .count{white-space:nowrap;width:auto}#nteams{padding-left:12px;border-left:1px solid #ffffff40}#nteams[hidden],#ffRow[hidden]{display:none}.fflabel{color:#fff;font-weight:700}#ffire .count{width:auto;padding:0 14px}#nteams .count{width:48px}
   .slots li.pick{cursor:pointer}.slots li.pick:hover{background:#ffffff33}.slots .team{font:600 12px system-ui;opacity:.8}
   @media (max-width:640px){.setup{flex-wrap:wrap}}
   #ping{display:none;position:absolute;left:16px;top:38px;font:600 13px system-ui;color:#fff;opacity:.75;text-shadow:0 1px 3px #000a}
@@ -118,7 +125,7 @@
   .tbtns button.on{transform:scale(.92)}
   @media (orientation:portrait){body.touch #rotate{display:flex;position:fixed;inset:0;z-index:9;background:#1d2327;color:#fff;font:800 24px system-ui;align-items:center;justify-content:center;text-align:center;padding:20px}}
   @media (max-height:520px){
-    #board table{font-size:14px}#board td{padding:3px 8px}
+    #board table{font-size:14px}#board td{padding:2px 8px}#board th{padding:2px 8px}#overlay.over{padding-top:8px;gap:8px}
     #menu{overflow:auto}#menu section{gap:10px;padding:10px;margin:auto}
     #menu h1{font-size:52px}#menu h2{font-size:24px}#menu h3{font-size:15px}.sub{font-size:14px}
     .card{padding:12px;width:190px}.card b{font-size:19px}.big{font-size:22px;padding:10px 36px}.btn{font-size:17px;padding:9px 22px}
@@ -178,6 +185,7 @@
           <label class="field" id="rnameField"><span>Sala:</span><input id="rname" maxlength="24" autocomplete="off" spellcheck="false"></label>
           <h3>Modo</h3>
           <div class="row"><div class="counts" id="modes" role="radiogroup" aria-label="Modo de juego"></div><div class="counts" id="nteams" role="radiogroup" aria-label="Número de equipos"></div></div>
+          <div class="row" id="ffRow"><span class="fflabel">Fuego amigo</span><div class="counts" id="ffire" role="radiogroup" aria-label="Fuego amigo"></div></div>
           <h3>Tamaño del mapa</h3>
           <div class="counts" id="sizes" role="radiogroup" aria-label="Tamaño del mapa"></div>
           <h3>Obstáculos</h3>
@@ -205,7 +213,9 @@
   </div>
   <button id="exitBtn" aria-label="Menú de salida">Exit</button>
   <div id="pause" hidden><div class="pbox"><h2>Pausa</h2>
-    <button class="btn primary" id="pExit">EXIT</button><button class="btn ghost" id="pCfg">Ajustes de sala</button><button class="btn ghost" id="pBack">Atrás</button></div></div>
+    <button class="btn primary" id="pExit">EXIT</button><button class="btn ghost" id="pCfg">Ajustes de sala</button><button class="btn ghost" id="pBack">Atrás</button>
+    <div class="audio"></div></div></div>
+  <div id="audioBtns"><button id="audioOpen" aria-label="Volumen">🔊</button><div class="audio" id="audioPanel" hidden></div></div>
 </div>
 <div id="rotate">Gira el móvil para jugar ↻</div>
 <div id="help">
@@ -328,6 +338,7 @@ const clearLine = (ax, ay, bx, by, r) => { // ¿línea libre de muros?
 // Modo equipos: cada tanque lleva side (índice del equipo); en todos contra todos no lleva side
 const TEAMS = [{ name: 'Rojo', en: 'Red', color: '#d94040' }, { name: 'Azul', en: 'Blue', color: '#2f7de1' }, { name: 'Verde', en: 'Green', color: '#3fae4f' }, { name: 'Amarillo', en: 'Yellow', color: '#e0b020' }];
 const foe = (a, b) => a.id !== b.id && (a.side == null || a.side !== b.side);
+const hurts = (s, o, t) => !o || foe(o, t) || (!!s.ff && o.id !== t.id);   // ¿le hace daño? (s.ff: fuego amigo en equipos)
 const BOT_NAMES = ['Cobre', 'Trueno', 'Bruma', 'Orión', 'Pimienta', 'Chispa', 'Bombón'];
 const myName = () => { try { return JSON.parse(localStorage.getItem('tanques.me')).name || 'Tú'; } catch { return 'Tú'; } };
 const State = {
@@ -458,7 +469,7 @@ const Weapons = {
   explode(s, x, y, owner) {
     s.fx.push({ kind: 'boom', x, y, r: CFG.lob.splash, age: 0, life: 0.4 });
     for (const t of s.tanks)
-      if ((!s.tanks[owner] || foe(s.tanks[owner], t)) && dist2(x, y, t.x, t.y) < (CFG.lob.splash + CFG.tank.r) ** 2) Weapons.damage(s, t, CFG.lob.dmg, owner);
+      if (hurts(s, s.tanks[owner], t) && dist2(x, y, t.x, t.y) < (CFG.lob.splash + CFG.tank.r) ** 2) Weapons.damage(s, t, CFG.lob.dmg, owner);
   },
 };
 
@@ -533,7 +544,7 @@ const Sim = {
     if (!inArena(p.x, p.y) || hitsWall(p.x, p.y, CFG.shot.r)) {
       p.gone = true; s.fx.push({ kind: 'spark', x: p.x, y: p.y, r: 10, age: 0, life: 0.2 }); return;
     }
-    const hit = s.tanks.find(t => (!s.tanks[p.owner] || foe(s.tanks[p.owner], t)) && !t.dead && dist2(p.x, p.y, t.x, t.y) < (CFG.tank.r + CFG.shot.r) ** 2);
+    const hit = s.tanks.find(t => hurts(s, s.tanks[p.owner], t) && !t.dead && dist2(p.x, p.y, t.x, t.y) < (CFG.tank.r + CFG.shot.r) ** 2);
     if (hit) { p.gone = true; Weapons.damage(s, hit, CFG.shot.dmg, p.owner); s.fx.push({ kind: 'hit', x: p.x, y: p.y, r: 30, age: 0, life: 0.4 }); }
   },
   lob(s, p, dt) {
@@ -963,8 +974,8 @@ const Menu = (() => {
   }
   root.onclick = e => { const g = e.target.closest('[data-go]'); if (g) go(g.dataset.go); };
   // ---- Pantalla de partida: la misma para single player y para la sala online ----
-  let solo = { bots: 3, map: 'S', level: 5, mode: 'ffa', nTeams: 2, teams: {} }, lobby = null;   // lobby: { room, host, onChange, onGo, onLeave }
-  try { const s = JSON.parse(localStorage.getItem('tanques.setup')); if (s) solo = { ...solo, bots: clamp(+s.bots || 3, 1, MAX_TANKS - 1), map: MAPS[s.map] ? s.map : 'S', level: clamp(+s.level || 0, 0, 5), mode: s.mode === 'teams' ? 'teams' : 'ffa', nTeams: clamp(+s.nTeams || 2, 2, 4), teams: s.teams || {} }; } catch {}
+  let solo = { bots: 3, map: 'S', level: 5, mode: 'ffa', nTeams: 2, teams: {}, ff: false }, lobby = null;   // lobby: { room, host, onChange, onGo, onLeave }
+  try { const s = JSON.parse(localStorage.getItem('tanques.setup')); if (s) solo = { ...solo, bots: clamp(+s.bots || 3, 1, MAX_TANKS - 1), map: MAPS[s.map] ? s.map : 'S', level: clamp(+s.level || 0, 0, 5), mode: s.mode === 'teams' ? 'teams' : 'ffa', nTeams: clamp(+s.nTeams || 2, 2, 4), teams: s.teams || {}, ff: !!s.ff }; } catch {}
   const cfg = () => lobby ? lobby.room : solo, canEdit = () => !lobby || lobby.host;
   const humans = () => lobby ? lobby.room.players : [{ ...Profile.me, you: true }];
   const minBots = () => lobby ? 0 : 1;
@@ -976,6 +987,7 @@ const Menu = (() => {
   $('modes').innerHTML = Object.keys(MODES).map(k => `<button class="count size" role="radio" data-v="${k}">${MODES[k]}</button>`).join('');
   $('modes').onclick = e => { const b = e.target.closest('[data-v]'); if (b) change({ mode: b.dataset.v }); };
   const markNTeams = radioRow($('nteams'), [2, 3, 4], v => `${v}<small>eq.</small>`, v => change({ nTeams: +v }));
+  const markFF = radioRow($('ffire'), ['no', 'si'], v => v === 'si' ? 'Sí' : 'No', v => change({ ff: v === 'si' }));
   $('slots').onclick = e => {   // en equipos: tocar a un jugador lo pasa al siguiente equipo
     const li = e.target.closest('li.pick'); if (!li) return;
     const c = cfg(), p = lineup(humans(), c.bots, c)[[...$('slots').children].indexOf(li)];
@@ -988,7 +1000,7 @@ const Menu = (() => {
     if (!canEdit()) return;
     const c = cfg(); Object.assign(c, patch);
     c.bots = clamp(c.bots || 0, minBots(), MAX_TANKS - humans().length);
-    if (lobby) lobby.onChange({ name: c.name.trim() || 'Partida', map: c.map, level: c.level, bots: c.bots, mode: c.mode, nTeams: c.nTeams, teams: c.teams });
+    if (lobby) lobby.onChange({ name: c.name.trim() || 'Partida', map: c.map, level: c.level, bots: c.bots, mode: c.mode, nTeams: c.nTeams, teams: c.teams, ff: !!c.ff });
     else try { localStorage.setItem('tanques.setup', JSON.stringify(solo)); } catch {}
     paint();
   }
@@ -1003,9 +1015,9 @@ const Menu = (() => {
     });
     $('botN').textContent = c.bots;
     $('botMinus').disabled = !edit || c.bots <= minBots(); $('botPlus').disabled = !edit || list.length >= MAX_TANKS;
-    markSize(c.map); markLevel(c.level); markNTeams(c.nTeams); $('nteams').hidden = !teams;
+    markSize(c.map); markLevel(c.level); markNTeams(c.nTeams); $('nteams').hidden = !teams; markFF(c.ff ? 'si' : 'no'); $('ffRow').hidden = !teams;
     for (const b of $('modes').children) b.setAttribute('aria-checked', b.dataset.v === (c.mode || 'ffa'));
-    for (const b of [...$('sizes').children, ...$('levels').children, ...$('modes').children, ...$('nteams').children]) b.disabled = !edit;
+    for (const b of [...$('sizes').children, ...$('levels').children, ...$('modes').children, ...$('nteams').children, ...$('ffire').children]) b.disabled = !edit;
     const sides = new Set(list.map(p => p.side)).size, ready = list.length >= 2 && (!teams || sides >= 2);
     $('rnameField').hidden = !lobby; $('rname').disabled = !edit;
     if (document.activeElement !== $('rname')) $('rname').value = lobby ? c.name : '';
@@ -1022,7 +1034,7 @@ const Menu = (() => {
   $('play').onclick = () => {
     if (lobby) return lobby.onGo();
     root.hidden = true; document.activeElement.blur();
-    onPlay({ map: solo.map, level: solo.level, roster: lineup(humans(), solo.bots, solo), localId: 0 });
+    onPlay({ map: solo.map, level: solo.level, roster: lineup(humans(), solo.bots, solo), localId: 0, ff: solo.mode === 'teams' && !!solo.ff });
   };
   addEventListener('keydown', e => {
     if (root.hidden) return;
@@ -1116,7 +1128,7 @@ const WsNet = url => {
 };
 // Dirección del servidor. Vacía = el mismo sitio desde el que se abre el juego (así funciona en Render).
 // Para jugar online abriendo el HTML en local, pon aquí la URL, p. ej. 'wss://tanques.onrender.com'.
-const GAME_VERSION = '13';   // súbelo cuando cambie el protocolo: no se mezclan versiones en una partida
+const GAME_VERSION = '14';   // súbelo cuando cambie el protocolo: no se mezclan versiones en una partida
 const SERVER_URL = 'wss://tanques-server-wbpm.onrender.com';
 // abierto desde la web del servidor (Render): usa ese mismo servidor; abierto como archivo o en Claude: SERVER_URL
 const WS_URL = /^https?:$/.test(location.protocol) && !/claude|anthropic|usercontent/.test(location.hostname) ? location.origin.replace(/^http/, 'ws') : SERVER_URL;
@@ -1155,10 +1167,162 @@ const Online = (() => {
   bus.on('room', r => { if (['online', 'join', 'setup'].includes(Menu.current())) { status(''); show(r); } });
   bus.on('lobby', r => { onLobby(); show(r); });   // el anfitrión vuelve a los ajustes al acabar: todos con él
   const hostMark = ps => ps.map((p, i) => i ? p : { ...p, name: '🖥️ ' + p.name });   // icono de PC: así se sabe quién es el anfitrión durante la partida
-  bus.on('start', r => onStart({ map: r.map, level: r.level ?? 5, roster: lineup(hostMark(r.players), r.bots || 0, r), round: r.round || 0, localId: r.players.findIndex(p => p.you), online: Net.mode === 'online' }));
+  bus.on('start', r => onStart({ map: r.map, level: r.level ?? 5, roster: lineup(hostMark(r.players), r.bots || 0, r), round: r.round || 0, ff: r.mode === 'teams' && !!r.ff, localId: r.players.findIndex(p => p.you), online: Net.mode === 'online' }));
   bus.on('error', msg => { if (Menu.current() !== 'online') Menu.go('online'); status(msg, true); });
   bus.on('closed', msg => { if (Menu.inLobby()) { Menu.go('online'); status(msg, true); } });
   return { onStart(f) { onStart = f; }, onLobby(f) { onLobby = f; }, status };
+})();
+
+// ===== SONIDO: música en bucle (solo en los menús) + efectos (sfx.wav) con Web Audio =====
+// Música: musica.mp3 junto al juego (en Render la sirve server.js). Preferencias de silencio guardadas en el navegador.
+const assetUrls = f => [f, SERVER_URL.replace(/^ws/, 'http') + '/' + f];   // junto al juego; si no está (archivo suelto), del servidor
+// sfx.wav: todos los efectos en un archivo (generado por musica/sfx.py). Nombre -> [inicio, duración] en segundos
+const SPRITE = {"shot": [0.0, 1.72], "boom": [1.87, 3.2], "idle": [5.22, 2.0], "move": [7.37, 2.0]};
+const Sound = (() => {
+  let pref = {}; try { pref = JSON.parse(localStorage.getItem('tanques.audio')) || {}; } catch {}
+  let music = pref.music !== false, sfx = pref.sfx !== false, duck = 1;
+  let vol = { music: pref.vm ?? 1, sfx: pref.vs ?? 1 };   // volumen 0..1 de cada uno (además del silencio)
+  let ctx = null, musicGain, sfxGain, noiseBuf, engine = null, sprite = null;
+  const MUSIC_VOL = 0.75;
+  function unlock() {   // el navegador solo deja sonar tras un toque o una tecla
+    if (ctx) { if (ctx.state === 'suspended' && !document.hidden) ctx.resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    ctx = new AC();
+    const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -10; comp.connect(ctx.destination);
+    musicGain = ctx.createGain(); musicGain.gain.value = 0; musicGain.connect(ctx.destination);
+    sfxGain = ctx.createGain(); sfxGain.gain.value = sfx ? vol.sfx : 0; sfxGain.connect(comp);
+    noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const load = (urls, i = 0) => fetch(urls[i]).then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); })
+      .then(b => new Promise((ok, ko) => ctx.decodeAudioData(b, ok, ko))).catch(e => { if (i + 1 < urls.length) return load(urls, i + 1); throw e; });
+    load(assetUrls('musica.mp3')).then(buf => {
+      const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(musicGain); src.start(); setMusic(1.5);
+    }).catch(() => {});
+    load(assetUrls('sfx.wav')).then(buf => { sprite = buf; }).catch(() => {});
+  }
+  for (const ev of ['pointerdown', 'keydown', 'touchend']) addEventListener(ev, unlock, { capture: true, passive: true });
+  document.addEventListener('visibilitychange', () => { if (ctx) document.hidden ? ctx.suspend() : ctx.resume(); });   // en segundo plano, silencio
+  const setMusic = (tc = 0.4) => ctx && musicGain.gain.setTargetAtTime(music ? MUSIC_VOL * vol.music * duck : 0, ctx.currentTime, tc);
+  const setSfx = () => ctx && sfxGain.gain.setTargetAtTime(sfx ? vol.sfx : 0, ctx.currentTime, 0.03);
+  // ---- piezas básicas: ruido filtrado y tonos con envolvente ----
+  function noise(out, t, dur, { type = 'lowpass', f = 1000, f2, q = 1, gain = 1, attack = 0.002 }) {
+    const s = ctx.createBufferSource(), fl = ctx.createBiquadFilter(), g = ctx.createGain();
+    s.buffer = noiseBuf; fl.type = type; fl.Q.value = q; fl.frequency.setValueAtTime(f, t); if (f2) fl.frequency.exponentialRampToValueAtTime(f2, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain, t + attack); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(fl); fl.connect(g); g.connect(out); s.start(t, Math.random() * 1.2); s.stop(t + dur + 0.05);
+  }
+  function tone(out, t, dur, { type = 'sine', f, f2, gain = 1, attack = 0.003 }) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain, t + attack); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(out); o.start(t); o.stop(t + dur + 0.05);
+  }
+  let ear = null;   // quien escucha: mi tanque (a la izquierda/derecha según la torreta)
+  function at(x, y, vol = 1) {   // salida con volumen por distancia y paneo izquierda/derecha
+    const g = ctx.createGain(), p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    let v = vol, pan = 0;
+    if (ear && x != null) {
+      const dx = x - ear.x, dy = y - ear.y, d = Math.hypot(dx, dy);
+      v *= 1 / (1 + d / 450);
+      if (d > 1) pan = clamp((dx * -Math.sin(ear.aim) + dy * Math.cos(ear.aim)) / d, -1, 1) * 0.7;
+    }
+    g.gain.value = v;
+    if (p) { p.pan.value = pan; g.connect(p); p.connect(sfxGain); } else g.connect(sfxGain);
+    return g;
+  }
+  const live = () => ctx && sfx && ctx.state === 'running';
+  function play(name, x, y, vol, rate = 1, len) {   // un trozo del sprite (len: cortarlo antes, con fundido), con un poco de variación de tono
+    if (!sprite) return; const [o, d] = SPRITE[name], s = ctx.createBufferSource(), g = at(x, y, vol), t = ctx.currentTime, L = Math.min(d, len || d);
+    s.buffer = sprite; s.playbackRate.value = rate * (0.94 + Math.random() * 0.12); s.connect(g);
+    if (len) { g.gain.setValueAtTime(g.gain.value, t + L * 0.6 / rate); g.gain.linearRampToValueAtTime(0, t + L / rate); }
+    s.start(t, o, L);
+  }
+  const S = {
+    click() { if (!live()) return; const t = ctx.currentTime, o = at();
+      tone(o, t, 0.07, { f: 1100, f2: 650, gain: 0.22 }); noise(o, t, 0.03, { type: 'highpass', f: 4000, gain: 0.12 }); },
+    shot: (x, y) => play('shot', x, y, 1),                          // grabación de cañonazo
+    lob: (x, y) => play('shot', x, y, 0.8, 0.78),                     // el mismo, más grave
+    hit: (x, y) => play('boom', x, y, 0.9, 1.1, 1.2),               // explosión corta
+    spark: (x, y) => play('boom', x, y, 0.45, 1.3, 0.6),
+    boom: (x, y, small) => play('boom', x, y, small ? 0.5 : 0.75, small ? 1.25 : 1.1, small ? 0.7 : 1.1),
+    death: (x, y) => play('boom', x, y, 1.3),                       // grabación de explosión entera
+    win() { const t = ctx.currentTime, o = at(null, null, 0.5);   // fanfarria de metales + platillo
+      const brass = (t0, fs, dur) => fs.forEach(f => [0, 4, -4].forEach(det => {
+        const os = ctx.createOscillator(), fl = ctx.createBiquadFilter(), g = ctx.createGain();
+        os.type = 'sawtooth'; os.frequency.value = f; os.detune.value = det;
+        fl.type = 'lowpass'; fl.frequency.setValueAtTime(400, t0); fl.frequency.exponentialRampToValueAtTime(3200, t0 + 0.08); fl.frequency.exponentialRampToValueAtTime(1400, t0 + dur);
+        g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.09, t0 + 0.04); g.gain.setValueAtTime(0.09, t0 + dur - 0.12); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+        os.connect(fl); fl.connect(g); g.connect(o); os.start(t0); os.stop(t0 + dur + 0.05);
+      }));
+      brass(t, [196, 262, 330], 0.16); brass(t + 0.18, [196, 262, 330], 0.16); brass(t + 0.36, [262, 330, 392], 0.16); brass(t + 0.54, [262, 330, 392, 523], 1.4);
+      noise(o, t + 0.54, 2, { type: 'highpass', f: 5000, gain: 0.5 }); },
+  };
+  function engineOn() {   // motor diésel: dos bucles (parado y en marcha) que se mezclan según la velocidad
+    if (engine || !ctx || !sprite) return;
+    const out = ctx.createGain(); out.gain.value = 0; out.connect(sfxGain);
+    const loop = (name) => { const [o, d] = SPRITE[name], s = ctx.createBufferSource(), g = ctx.createGain();
+      s.buffer = sprite; s.loop = true; s.loopStart = o; s.loopEnd = o + d; s.connect(g); g.connect(out); s.start(0, o); return { s, g }; };
+    engine = { out, idle: loop('idle'), move: loop('move'), rev: 0 };
+  }
+  function engineSet(on, moving) {
+    if (!ctx || !sfx) { if (engine) engine.out.gain.setTargetAtTime(0, ctx.currentTime, 0.05); return; }
+    if (!engine) { if (!on) return; engineOn(); if (!engine) return; }
+    const t = ctx.currentTime, e = engine;
+    e.rev += ((on && moving ? 1 : 0) - e.rev) * 0.05;   // sube y baja de vueltas poco a poco
+    e.out.gain.setTargetAtTime(on ? 0.55 : 0, t, on ? 0.15 : 0.3);
+    e.idle.g.gain.setTargetAtTime(1 - 0.85 * e.rev, t, 0.1); e.move.g.gain.setTargetAtTime(e.rev * 1.1, t, 0.1);
+    for (const l of [e.idle, e.move]) l.s.playbackRate.setTargetAtTime(1 + 0.12 * e.rev, t, 0.15);
+  }
+  // ---- cada fotograma: mira qué ha pasado en el estado y suena ----
+  let prev = { t: -1, cd: [], phase: null, x: 0, y: 0 }; const heard = new Map();
+  function frame(s, localId, paused) {
+    if (!ctx) return;
+    const d = s.phase === 'menu' || s.phase === 'over' ? 1 : 0; if (d !== duck) { duck = d; setMusic(d ? 1.6 : 0.25); }   // la música solo suena fuera de la acción: se apaga al jugar y vuelve en crescendo
+    const me = s.tanks[localId];
+    if (s.t < prev.t || s.tanks.length !== prev.cd.length) { prev = { t: s.t, cd: s.tanks.map(t => t.cd), phase: s.phase, x: me ? me.x : 0, y: me ? me.y : 0 }; heard.clear(); return; }   // partida nueva
+    ear = me && !me.dead ? me : null;
+    const moving = me && Math.hypot(me.x - prev.x, me.y - prev.y) > 0.05;
+    engineSet(s.phase === 'play' && me && !me.dead && !paused, moving);
+    if (live() && s.phase !== 'menu') {
+      s.tanks.forEach((t, i) => { if (!t.dead && t.cd > (prev.cd[i] || 0) + 0.5) (t.lastLob ? S.lob : S.shot)(t.x, t.y); });   // acaba de disparar
+      const now = performance.now();
+      for (const f of s.fx) {
+        const key = f.kind + Math.round(f.x / 6) + ',' + Math.round(f.y / 6);
+        if (f.age > 0.3 || heard.has(key)) continue;
+        heard.set(key, now);
+        if (f.kind === 'hit') S.hit(f.x, f.y); else if (f.kind === 'spark') S.spark(f.x, f.y);
+        else if (f.kind === 'boom') f.r >= 50 ? S.death(f.x, f.y) : S.boom(f.x, f.y, f.r < 30);
+      }
+      for (const [k, at_] of heard) if (now - at_ > 1500) heard.delete(k);
+      if (s.phase === 'over' && prev.phase !== 'over' && s.winner != null) S.win();
+    }
+    prev = { t: s.t, cd: s.tanks.map(t => t.cd), phase: s.phase, x: me ? me.x : 0, y: me ? me.y : 0 };
+  }
+  // ---- volumen y silencio (menú: botón 🔊 de la esquina; partida: menú de Exit) ----
+  const row = (k, icon, label) => `<div class="audrow"><button data-aud="${k}" aria-label="Silenciar ${label}">${icon}</button><span>${label}</span><input type="range" min="0" max="100" step="5" data-vol="${k}" aria-label="Volumen ${label}"><b data-voln="${k}"></b></div>`;
+  document.querySelectorAll('.audio').forEach(el => { el.innerHTML = row('music', '🎵', 'Música') + row('sfx', '🔊', 'Efectos'); });
+  const save = () => { try { localStorage.setItem('tanques.audio', JSON.stringify({ music, sfx, vm: vol.music, vs: vol.sfx })); } catch {} };
+  function paint() {
+    document.querySelectorAll('[data-aud]').forEach(b => b.classList.toggle('off', !(b.dataset.aud === 'music' ? music : sfx)));
+    document.querySelectorAll('[data-vol]').forEach(r => { if (document.activeElement !== r) r.value = Math.round(vol[r.dataset.vol] * 100); });
+    document.querySelectorAll('[data-voln]').forEach(b => { const k = b.dataset.voln, on = k === 'music' ? music : sfx; b.textContent = on ? Math.round(vol[k] * 100) + '%' : 'off'; });
+  }
+  document.addEventListener('input', e => {
+    const k = e.target.dataset && e.target.dataset.vol; if (!k) return;
+    vol[k] = e.target.value / 100; if (k === 'music') { music = true; setMusic(0.1); } else { sfx = true; setSfx(); }
+    save(); paint();
+  });
+  document.addEventListener('change', e => { if (e.target.dataset && e.target.dataset.vol === 'sfx') { unlock(); S.shot(); } });   // al soltar: muestra de cómo suena
+  const panel = document.getElementById('audioPanel');
+  document.getElementById('audioOpen').onclick = () => { panel.hidden = !panel.hidden; };
+  document.addEventListener('pointerdown', e => { if (!panel.hidden && !e.target.closest('#audioBtns')) panel.hidden = true; });
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-aud]');
+    if (b) { if (b.dataset.aud === 'music') { music = !music; setMusic(0.2); } else { sfx = !sfx; setSfx(); } save(); paint(); b.blur(); }
+    if (e.target.closest('button, [data-v], [data-c], [data-join], .card, .ptable tr') && !e.target.closest('[data-btn]')) { unlock(); S.click(); }
+  }, true);
+  paint();
+  return { frame, get debug() { return { ctx: ctx && ctx.state, music: musicGain && +musicGain.gain.value.toFixed(3), duck, engine: engine && +engine.out.gain.value.toFixed(3) }; } };
 })();
 
 // ===== GAME: bucle con timestep fijo =====
@@ -1170,13 +1334,13 @@ const Game = (() => {
   // Controladores por id de tanque: teclado para el jugador, IA para el resto.
   // mode: local (contra IA, la partida corre aquí) | host / client (online: la partida corre en el servidor; host = el que creó la sala)
   let round = 0, lastReal = 0;   // round: número de partida en la sala (ignora fotos viejas); lastReal: última bala mía ya emparejada
-  function start({ map, level, roster: r, localId: lid = 0, online = false, round: n = 0 }, wins = {}) {   // roster: jugadores y bots, en orden de tanque
+  function start({ map, level, roster: r, localId: lid = 0, online = false, round: n = 0, ff = false }, wins = {}) {   // roster: jugadores y bots, en orden de tanque
     loadMap(map, level, r); roster = r; localId = lid; round = n; lastReal = 0;
     mode = online ? (lid === 0 ? 'host' : 'client') : 'local';
-    state = State.create(r.length - 1, 'countdown', r, wins);
+    state = State.create(r.length - 1, 'countdown', r, wins); state.ff = !!ff;
     controllers = Object.fromEntries(state.tanks.map(t => [t.id, t.id === localId ? Input.intent : Bot()]));
     document.body.dataset.role = mode;
-    mine = { ...state.tanks[localId] }; ghosts = { shots: [], fx: [], score: {}, nextId: 1e6, phase: 'play', tanks: [] }; pressed = {}; snaps = [];
+    mine = { ...state.tanks[localId] }; ghosts = { shots: [], fx: [], score: {}, nextId: 1e6, phase: 'play', tanks: [], ff: state.ff }; pressed = {}; snaps = [];
     base = state; clock = null; jitter = 0.02;
   }
   const net = () => mode !== 'local';
@@ -1268,7 +1432,8 @@ const Game = (() => {
       for (const id in controllers) intents[id] = controllers[id](state, +id);
       Sim.step(state, intents, CFG.STEP);
     }
-    Render(net() ? view() : state, localId);
+    const v = net() ? view() : state;
+    Render(v, localId); Sound.frame(v, localId, paused);
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

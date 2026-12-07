@@ -13,6 +13,13 @@ const STEP = 1 / 60;
 
 const server = http.createServer((req, res) => {
   if (req.url === '/health') return res.end('ok');
+  const asset = { '/musica.mp3': 'audio/mpeg', '/sfx.wav': 'audio/wav' }[req.url.split('?')[0]];
+  if (asset) {   // música y efectos del juego (archivos junto a server.js)
+    const f = path.join(__dirname, req.url.split('?')[0].slice(1));
+    if (!fs.existsSync(f)) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': asset, 'Cache-Control': 'public, max-age=86400', 'Access-Control-Allow-Origin': '*' });
+    return fs.createReadStream(f).pipe(res);
+  }
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(page());
 });
 const wss = new WebSocketServer({ server, maxPayload: 64 * 1024 });
@@ -24,7 +31,7 @@ const clean = (s, n) => String(s || '').replace(/[<>]/g, '').trim().slice(0, n);
 const COLOR = /^#[0-9a-f]{6}$/i;
 const level = v => Math.max(0, Math.min(5, Math.round(+v))) || (+v === 0 ? 0 : 5);
 const fitBots = r => { r.bots = Math.max(0, Math.min(MAX_PLAYERS - r.players.length, Math.round(+r.bots) || 0)); };   // los humanos tienen prioridad sobre los bots
-const publicRoom = r => ({ round: r.round, id: r.id, name: r.name, map: r.map, level: r.level, bots: r.bots, mode: r.mode, nTeams: r.nTeams, teams: r.teams, started: r.started, v: r.v,
+const publicRoom = r => ({ round: r.round, id: r.id, name: r.name, map: r.map, level: r.level, bots: r.bots, mode: r.mode, nTeams: r.nTeams, teams: r.teams, ff: !!r.ff, started: r.started, v: r.v,
   players: r.players.map((p, i) => ({ id: p.id, name: p.name, color: p.color, host: i === 0 })) });
 const lobbyList = () => [...rooms.values()].filter(r => !r.started).map(publicRoom);
 const broadcastRoom = r => r.players.forEach(p => send(p.ws, { t: 'room', room: publicRoom(r) }));
@@ -54,7 +61,7 @@ wss.on('connection', ws => {
       case 'ping': return send(ws, { t: 'pong', c: m.c });   // para medir el ping
       case 'create': {
         leave(ws);
-        const room = { round: 0, wins: {}, id: String(nextId++), name: clean(m.name, 24) || 'Partida', map: MAPS.includes(m.map) ? m.map : 'S', v: clean(m.v, 10), level: level(m.level), bots: 0, mode: 'ffa', nTeams: 2, teams: {}, started: false, players: [] };
+        const room = { round: 0, wins: {}, id: String(nextId++), name: clean(m.name, 24) || 'Partida', map: MAPS.includes(m.map) ? m.map : 'S', v: clean(m.v, 10), level: level(m.level), bots: 0, mode: 'ffa', nTeams: 2, teams: {}, ff: false, started: false, players: [] };
         rooms.set(room.id, room);
         return joinRoom(room);
       }
@@ -70,7 +77,7 @@ wss.on('connection', ws => {
         if (!isHost || r.started) return;
         r.name = clean(m.name, 24) || r.name; if (MAPS.includes(m.map)) r.map = m.map;
         r.level = level(m.level); r.bots = m.bots; fitBots(r);
-        r.mode = m.mode === 'teams' ? 'teams' : 'ffa'; r.nTeams = Math.max(2, Math.min(4, Math.round(+m.nTeams) || 2));
+        r.mode = m.mode === 'teams' ? 'teams' : 'ffa'; r.ff = !!m.ff; r.nTeams = Math.max(2, Math.min(4, Math.round(+m.nTeams) || 2));
         r.teams = Object.fromEntries(Object.entries(m.teams && typeof m.teams === 'object' ? m.teams : {}).slice(0, 32)
           .filter(([k, v]) => k.length <= 8 && Number.isInteger(v) && v >= 0 && v < 4));   // plaza -> equipo
         return broadcastRoom(r);
@@ -108,6 +115,7 @@ function startGame(r) {
   const roster = G.lineup(room.players, r.bots || 0, room);
   G.loadMap(r.map, r.level, roster);
   const state = G.State.create(roster.length - 1, 'countdown', roster, r.wins);
+  state.ff = r.mode === 'teams' && !!r.ff;   // fuego amigo
   const byWs = {}; roster.forEach((p, i) => { if (!p.bot) byWs[p.id] = i; });
   const game = r.game = { G, state, roster, byWs, remote: {}, tick: 0, acc: 0, last: process.hrtime.bigint(),
     controllers: roster.map((p, i) => p.bot ? G.Bot() : remoteIntent(i)) };
