@@ -12,12 +12,14 @@ const server = http.createServer((req, res) => {
 });
 const wss = new WebSocketServer({ server, maxPayload: 64 * 1024 });
 
-const rooms = new Map();   // id -> { id, name, map, started, players: [{ id, name, color, ws }] }
+const rooms = new Map();   // id -> { id, name, map, level, bots, started, players: [{ id, name, color, ws }] }
 let nextId = 1;
 const send = (ws, msg) => ws.readyState === 1 && ws.send(JSON.stringify(msg));
 const clean = (s, n) => String(s || '').replace(/[<>]/g, '').trim().slice(0, n);
 const COLOR = /^#[0-9a-f]{6}$/i;
-const publicRoom = r => ({ id: r.id, name: r.name, map: r.map, level: r.level, started: r.started, v: r.v,
+const level = v => Math.max(0, Math.min(5, Math.round(+v))) || (+v === 0 ? 0 : 5);
+const fitBots = r => { r.bots = Math.max(0, Math.min(MAX_PLAYERS - r.players.length, Math.round(+r.bots) || 0)); };   // los humanos tienen prioridad sobre los bots
+const publicRoom = r => ({ id: r.id, name: r.name, map: r.map, level: r.level, bots: r.bots, mode: r.mode, nTeams: r.nTeams, teams: r.teams, started: r.started, v: r.v,
   players: r.players.map((p, i) => ({ id: p.id, name: p.name, color: p.color, host: i === 0 })) });
 const lobbyList = () => [...rooms.values()].filter(r => !r.started).map(publicRoom);
 const broadcastRoom = r => r.players.forEach(p => send(p.ws, { t: 'room', room: publicRoom(r) }));
@@ -45,7 +47,7 @@ wss.on('connection', ws => {
       case 'list': return send(ws, { t: 'rooms', rooms: lobbyList() });
       case 'create': {
         leave(ws);
-        const room = { id: String(nextId++), name: clean(m.name, 24) || 'Partida', map: MAPS.includes(m.map) ? m.map : 'S', v: clean(m.v, 10), level: Math.max(0, Math.min(5, Math.round(+m.level))) || (m.level === 0 ? 0 : 5), started: false, players: [] };
+        const room = { id: String(nextId++), name: clean(m.name, 24) || 'Partida', map: MAPS.includes(m.map) ? m.map : 'S', v: clean(m.v, 10), level: level(m.level), bots: 0, mode: 'ffa', nTeams: 2, teams: {}, started: false, players: [] };
         rooms.set(room.id, room);
         return joinRoom(room);
       }
@@ -57,8 +59,16 @@ wss.on('connection', ws => {
         leave(ws); return joinRoom(room);
       }
       case 'leave': return leave(ws);
+      case 'settings':   // el anfitrión cambia la sala mientras va entrando gente
+        if (!isHost || r.started) return;
+        r.name = clean(m.name, 24) || r.name; if (MAPS.includes(m.map)) r.map = m.map;
+        r.level = level(m.level); r.bots = m.bots; fitBots(r);
+        r.mode = m.mode === 'teams' ? 'teams' : 'ffa'; r.nTeams = Math.max(2, Math.min(4, Math.round(+m.nTeams) || 2));
+        r.teams = Object.fromEntries(Object.entries(m.teams && typeof m.teams === 'object' ? m.teams : {}).slice(0, 32)
+          .filter(([k, v]) => k.length <= 8 && Number.isInteger(v) && v >= 0 && v < 4));   // plaza -> equipo
+        return broadcastRoom(r);
       case 'start':
-        if (!isHost || r.players.length < 2) return;
+        if (!isHost || r.players.length + r.bots < 2) return;
         r.started = true;
         return r.players.forEach(p => send(p.ws, { t: 'start', room: publicRoom(r) }));
       case 'rematch':   // el anfitrión vuelve a empezar con los mismos jugadores
@@ -74,6 +84,7 @@ wss.on('connection', ws => {
     function joinRoom(room) {
       ws.room = room;
       room.players.push({ id: ws.id, ws, name: clean(m.me && m.me.name, 14) || 'Jugador', color: COLOR.test(m.me && m.me.color) ? m.me.color : '#2f7de1' });
+      fitBots(room);
       broadcastRoom(room);
     }
   });
