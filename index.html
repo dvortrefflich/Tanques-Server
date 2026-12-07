@@ -13,6 +13,7 @@
   #overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;pointer-events:none}
   #big{font:900 clamp(48px,9vw,110px) system-ui;color:#fff;text-shadow:0 4px 0 #0006,0 0 30px #0008;letter-spacing:2px}
   #overBtns{pointer-events:auto;align-items:center}#overBtns[hidden]{display:none}
+  #overlay.over{justify-content:flex-start;padding-top:5%}
   #overlay.spec{justify-content:flex-end;padding-bottom:22px}#overlay.spec #big{font-size:clamp(40px,6vw,72px)}
   #board{pointer-events:none;background:#0b1a2ae6;border-radius:14px;padding:10px 16px;min-width:min(360px,90%);box-shadow:0 8px 30px #0008}
   #board.cover{position:absolute;inset:6% 12%;display:flex;align-items:flex-start;justify-content:center;padding-top:24px}
@@ -23,10 +24,16 @@
   #board tr.me{background:#2f7de155}#board tr.out{opacity:.45}#board small{opacity:.7}
   #fsBtn{position:absolute;top:10px;right:68px;width:46px;height:46px;border-radius:12px;border:0;background:#0b1a2a99;color:#fff;font-size:24px}
   :fullscreen #fsBtn{display:none}
+  #exitBtn{display:none;position:absolute;top:10px;right:12px;height:46px;padding:0 16px;border-radius:12px;border:0;background:#0b1a2a99;color:#fff;font:800 16px system-ui;cursor:pointer}
+  body.ingame #exitBtn{display:block}body.touch #exitBtn{right:124px}:fullscreen body.touch #exitBtn{right:68px}
+  #pause{position:absolute;inset:0;display:grid;place-items:center;background:#0b1a2a99;backdrop-filter:blur(2px)}#pause[hidden]{display:none}
+  .pbox{display:flex;flex-direction:column;gap:12px;padding:20px 28px;border-radius:18px;background:#0b1a2ae6;box-shadow:0 8px 30px #0008;min-width:240px}
+  .pbox h2{margin:0 0 4px;color:#fff;text-align:center;font:800 26px system-ui}
+  body[data-role=client] #pCfg{display:none}
   #tabBtn{position:absolute;top:10px;right:12px;width:46px;height:46px;border-radius:12px;border:0;background:#0b1a2a99;font-size:22px}
   #sub{font:800 22px system-ui;color:#fff;text-shadow:0 2px 6px #000a;margin-top:-10px}
-  #overBtns:not([data-over=true]) #restart, #overBtns:not([data-over=true]) #waitHost{display:none}
-  body[data-role=client] #restart, body:not([data-role=client]) #waitHost{display:none}
+  #overBtns:not([data-over=true]) #restart, #overBtns:not([data-over=true]) #roomCfg, #overBtns:not([data-over=true]) #waitHost{display:none}
+  body[data-role=client] #restart, body[data-role=client] #roomCfg, body:not([data-role=client]) #waitHost{display:none}
   #waitHost{color:#fff;flex-basis:100%;text-align:center}
   .row{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
   .btn{font:800 20px system-ui;padding:12px 30px;border-radius:12px;border:0;cursor:pointer;color:#fff;transition:transform .12s,filter .12s}
@@ -130,7 +137,7 @@
   <div id="overlay"><div id="big"></div>
     <div id="sub"></div>
     <div id="board" hidden></div>
-    <div id="overBtns" class="row" hidden><button class="btn primary" id="restart">Rematch</button><button class="btn ghost" id="toMenu">Exit</button>
+    <div id="overBtns" class="row" hidden><button class="btn primary" id="restart">Rematch</button><button class="btn ghost" id="roomCfg">Ajustes de sala</button><button class="btn ghost" id="toMenu">Exit</button>
       <p class="hint" id="waitHost">Esperando a que el anfitrión elija…</p></div>
   </div>
   <div id="menu">
@@ -194,6 +201,9 @@
       <div class="row"><button class="btn ghost" data-go="online">← Atrás</button><button class="btn ghost" id="refresh">↻ Actualizar</button></div>
     </section>
   </div>
+  <button id="exitBtn" aria-label="Menú de salida">Exit</button>
+  <div id="pause" hidden><div class="pbox"><h2>Pausa</h2>
+    <button class="btn primary" id="pExit">EXIT</button><button class="btn ghost" id="pCfg">Ajustes de sala</button><button class="btn ghost" id="pBack">Atrás</button></div></div>
 </div>
 <div id="rotate">Gira el móvil para jugar ↻</div>
 <div id="help">
@@ -208,7 +218,7 @@ const CFG = {
   tank:  { r: 18, speed: 35, turnSpeed: 0.8, barrel: 30, hullTurn: 7, hp: 3 },   // hp: aguanta 3 tiros
   shot:  { speed: 240, life: 2.5, dmg: 1, r: 6 },               // r: tamaño de ambas bolas
   lob:   { range: 190, flight: 1.2, peak: 80, splash: 40, dmg: 1, windup: 0.3 },     // windup: el cañón sube antes de lanzar
-  fire:  { cd: 2.5, stun: 1 },     // cooldown compartido y parálisis al disparar
+  fire:  { cd: 2.5, stun: 1, kick: 0.34 },   // kick: cuánto sube el cañón por el retroceso     // cooldown compartido y parálisis al disparar
   wallH: 24,
 };
 CFG.lob.angle = Math.atan(4 * CFG.lob.peak / CFG.lob.range);   // ángulo de salida de la parábola
@@ -221,19 +231,21 @@ const MAPS = {
   S: { name: 'Pequeño', r: 280, groups: 5 },    // groups: grupos de 4 obstáculos en el nivel 5 (100 %)
   M: { name: 'Mediano', r: 380, groups: 7 },
   L: { name: 'Grande',  r: 500, groups: 10 },
+  XL: { name: 'Enorme', r: 650, groups: 13 },
 };
+const SHOW_HP = false;   // barras de vida encima de los tanques (quitadas por ahora)
 const MAX_TANKS = 8, SPAWN_MARGIN = 50, CELL = 45, RIM_GAP = 55, SPAWN_CLEAR = 60;
 const MAP = { key: 'S', walls: [] };
 const LEVELS = [0, 1, 2, 3, 4, 5];   // obstáculos: nivel 5 = 100 %, 0 = ninguno, cada nivel = 20 %
 const hash01 = (i, j) => { let h = Math.imul(i * 374761393 + j * 668265263, 1274126177) >>> 0; h = Math.imul(h ^ h >>> 15, 2246822519) >>> 0; return (h ^ h >>> 13) % 10000 / 10000; };
-function genWalls(R, groups, nTanks) {
+function genWalls(R, groups, spots) {
   const cand = [];
   for (let i = 0; (i + 0.5) * CELL < R; i++) for (let j = 0; (j + 0.5) * CELL < R; j++) {
     const cx = (i + 0.5) * CELL + (hash01(i, j) - 0.5) * 16, cy = (j + 0.5) * CELL + (hash01(j + 9, i + 4) - 0.5) * 16;
     const k = hash01(i + 21, j + 13), [w, h] = k < 0.5 ? [26, 26] : k < 0.75 ? [48, 16] : [16, 48];   // bloque o barrita
     if (cx < 40 || cy < 40 || Math.hypot(cx, cy) + Math.max(w, h) / 2 > R - RIM_GAP) continue;   // lejos de los ejes: 4 copias separadas
     const copies = [[cx, cy], [-cx, cy], [cx, -cy], [-cx, -cy]];
-    const spawns = spawnPoints(nTanks).map(p => [p.x - R, p.y - R]);   // no tapar ninguna salida
+    const spawns = spots.map(p => [p.x - R, p.y - R]);   // no tapar ninguna salida
     if (copies.some(([x, y]) => spawns.some(([sx, sy]) => Math.hypot(x - sx, y - sy) < SPAWN_CLEAR + Math.max(w, h) / 2))) continue;
     cand.push({ cx, cy, w, h, copies });
   }
@@ -245,11 +257,36 @@ function genWalls(R, groups, nTanks) {
   }
   return picked.flatMap(p => p.copies.map(([x, y]) => [R + x - p.w / 2, R + y - p.h / 2, p.w, p.h]));
 }
-function loadMap(key, level = 5, nTanks = 4) {   // cambia el mapa activo (CFG.W/H = diámetro, obstáculos)
+// who: número de tanques o lista de jugadores (con side en equipos)
+function loadMap(key, level = 5, who = 4) {   // cambia el mapa activo (CFG.W/H = diámetro, salidas y obstáculos)
   const m = MAPS[key];
   CFG.W = CFG.H = 2 * m.r; CFG.R = m.r;
-  const groups = level ? Math.max(1, Math.round(m.groups * level / 5)) : 0;
-  Object.assign(MAP, { key, level, id: `${key}${level}-${nTanks}`, walls: genWalls(m.r, groups, nTanks) });
+  const groups = level ? Math.max(1, Math.round(m.groups * level / 5)) : 0, spots = spawnSpots(who);
+  const walls = genWalls(m.r, groups, spots);
+  Object.assign(MAP, { key, level, spots, walls, grid: wallGrid(walls), id: `${key}${level}-${spots.map(p => Math.round(p.x) + ',' + Math.round(p.y)).join(';')}`});
+}
+const WALL_CELL = 64;
+function wallGrid(walls) {   // cada muro apuntado en las casillas que toca
+  const g = new Map();
+  for (const w of walls) for (let i = Math.floor(w[0] / WALL_CELL); i <= Math.floor((w[0] + w[2]) / WALL_CELL); i++) for (let j = Math.floor(w[1] / WALL_CELL); j <= Math.floor((w[1] + w[3]) / WALL_CELL); j++) {
+    const k = i * 1000 + j; (g.get(k) || g.set(k, []).get(k)).push(w);
+  }
+  return g;
+}
+function spawnSpots(who) {   // salida de cada tanque: todos contra todos = repartidos por el borde; equipos = cada equipo junto
+  const roster = Array.isArray(who) ? who : [], n = Array.isArray(who) ? who.length : who, pts = spawnPoints(n);
+  if (!roster.some(p => p.side != null)) return pts;
+  // en grupo: cada equipo en su zona del borde, sus tanques a unos metros unos de otros (filas de 3)
+  const sides = [...new Set(roster.map(p => p.side))].sort(), GAP = 46, out = [];
+  sides.forEach((sd, k) => {
+    const a = Math.PI / 2 + 2 * Math.PI * k / sides.length, ux = Math.cos(a), uy = Math.sin(a), tx = -uy, ty = ux;
+    const team = roster.map((p, i) => i).filter(i => roster[i].side === sd), cols = Math.min(3, team.length);
+    team.forEach((i, j) => {
+      const row = Math.floor(j / 3), inRow = Math.min(3, team.length - row * 3), off = (j % 3 - (inRow - 1) / 2) * GAP, d = CFG.R - SPAWN_MARGIN - 10 - row * GAP;
+      out[i] = { x: CFG.R + ux * d + tx * off, y: CFG.R + uy * d + ty * off };
+    });
+  });
+  return out;
 }
 // n salidas repartidas en un círculo con ángulos iguales (el jugador 0 abajo): nadie tiene ventaja de posición
 const spawnPoints = n => Array.from({ length: n }, (_, i) => {
@@ -263,7 +300,13 @@ loadMap('S');
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dist2 = (ax, ay, bx, by) => (ax - bx) ** 2 + (ay - by) ** 2;
 const circleRect = (x, y, r, [rx, ry, rw, rh]) => dist2(x, y, clamp(x, rx, rx + rw), clamp(y, ry, ry + rh)) < r * r;
-const hitsWall = (x, y, r) => MAP.walls.some(w => circleRect(x, y, r, w));
+const hitsWall = (x, y, r) => {   // solo mira los muros de las casillas cercanas (rejilla de MAP.grid)
+  const g = MAP.grid, G = WALL_CELL;
+  for (let i = Math.floor((x - r) / G); i <= Math.floor((x + r) / G); i++) for (let j = Math.floor((y - r) / G); j <= Math.floor((y + r) / G); j++) {
+    const cell = g.get(i * 1000 + j); if (cell) for (const w of cell) if (circleRect(x, y, r, w)) return true;
+  }
+  return false;
+};
 const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 // Fila de botones de opción (rivales, tamaño, obstáculos…): pinta y marca la elegida
 function radioRow(el, items, label, onPick) {
@@ -280,7 +323,7 @@ const clearLine = (ax, ay, bx, by, r) => { // ¿línea libre de muros?
 
 // ===== STATE: objetos planos y serializables (listo para red) =====
 // Modo equipos: cada tanque lleva side (índice del equipo); en todos contra todos no lleva side
-const TEAMS = [{ name: 'Rojo', color: '#d94040' }, { name: 'Azul', color: '#2f7de1' }, { name: 'Verde', color: '#3fae4f' }, { name: 'Amarillo', color: '#e0b020' }];
+const TEAMS = [{ name: 'Rojo', en: 'Red', color: '#d94040' }, { name: 'Azul', en: 'Blue', color: '#2f7de1' }, { name: 'Verde', en: 'Green', color: '#3fae4f' }, { name: 'Amarillo', en: 'Yellow', color: '#e0b020' }];
 const foe = (a, b) => a.id !== b.id && (a.side == null || a.side !== b.side);
 const BOT_NAMES = ['Cobre', 'Trueno', 'Bruma', 'Orión', 'Pimienta', 'Chispa', 'Bombón'];
 const myName = () => { try { return JSON.parse(localStorage.getItem('tanques.me')).name || 'Tú'; } catch { return 'Tú'; } };
@@ -288,7 +331,8 @@ const State = {
   create(bots = 3, phase = 'countdown', roster = [], wins = {}) {   // roster: [{name, color}] opcional por id
     const name = i => (roster[i] && roster[i].name) || (i ? BOT_NAMES[(i - 1) % BOT_NAMES.length] : myName());
     return { t: 0, nextId: 1, map: MAP.key, level: MAP.level, wins: { ...wins },
-             tanks: spawnPoints(bots + 1).map((s, i) => ({ ...State.tank(i, s), name: name(i), ...roster[i] && roster[i].color && { color: roster[i].color }, ...roster[i] && roster[i].side != null && { side: roster[i].side } })), shots: [], fx: [], score: {},
+             tanks: (MAP.spots && MAP.spots.length === bots + 1 ? MAP.spots : spawnPoints(bots + 1)).map((s, i) => ({ ...State.tank(i, s), name: name(i), ...roster[i] && roster[i].color && { color: roster[i].color },
+               ...roster[i] && roster[i].side != null && { side: roster[i].side }, ...roster[i] && roster[i].key && { key: roster[i].key } })), shots: [], fx: [], score: {},
              phase, timer: CFG.countdown, winner: null };   // phase: menu | countdown | play | over
   },
   tank(id, s) {
@@ -321,7 +365,11 @@ const Touch = (() => {
   const full = () => { const d = document.documentElement, f = d.requestFullscreen || d.webkitRequestFullscreen;
     if (!f || document.fullscreenElement || document.webkitFullscreenElement) return;
     Promise.resolve(f.call(d, { navigationUI: 'hide' })).then(() => screen.orientation?.lock?.('landscape')).catch(() => {}); };
-  addEventListener('pointerup', full, { once: true });
+  const arm = () => addEventListener('pointerup', full, { once: true });   // el navegador solo la concede tras un toque
+  arm();
+  const isFull = () => document.fullscreenElement || document.webkitFullscreenElement;
+  for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { if (!isFull()) arm(); });   // al salir (p. ej. cambiar a WhatsApp), el siguiente toque la recupera
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !isFull()) arm(); });
   const fsBtn = document.getElementById('fsBtn');
   if (!document.documentElement.requestFullscreen && !document.documentElement.webkitRequestFullscreen) fsBtn.hidden = true;   // iPhone: no lo permite
   fsBtn.addEventListener('pointerdown', e => e.stopPropagation());
@@ -361,33 +409,79 @@ const Input = { intent() {   // teclado + táctil combinados
   return { mx: clamp(k.mx + t.mx, -1, 1), my: clamp(k.my + t.my, -1, 1), turn: clamp(k.turn + t.turn, -1, 1), fire: k.fire || t.fire, lob: k.lob || t.lob };
 } };
 
-// ===== BOTS: IA = otro controlador que produce intenciones (todos contra todos) =====
+// ===== BOTS: IA = otro controlador que produce intenciones =====
+// Elige objetivo (visible, cerca, tocado), apunta por delante de hacia dónde se mueve, esquiva balas y parábolas,
+// mantiene la distancia, rodea obstáculos y no dispara si tiene un compañero en la línea de tiro.
 const Bot = () => {
-  const mem = { err: 0, strafe: Math.random() < 0.5 ? 1 : -1, switchAt: 0, detourUntil: 0, lx: 0, ly: 0, stuck: 0 };
+  const mem = { err: 0, strafe: Math.random() < 0.5 ? 1 : -1, switchAt: 0, detourUntil: 0, backUntil: 0, lx: 0, ly: 0, stuck: 0, seen: {}, react: {}, target: null, retargetAt: 0 };
+  const toIntent = (I, me, dx, dy) => {   // dirección del mundo -> teclas relativas a la torreta
+    const len = Math.hypot(dx, dy); if (len < 1e-3) return;
+    const c = Math.cos(me.aim), n = Math.sin(me.aim), f = (dx * c + dy * n) / len, sd = (-dx * n + dy * c) / len;
+    I.my = Math.abs(f) > 0.3 ? -Math.sign(f) : 0; I.mx = Math.abs(sd) > 0.3 ? Math.sign(sd) : 0;
+  };
+  const DODGE = 0.45, REACT = 0.25;   // no es perfecto: solo ve venir algunas balas, y tarda en reaccionar
+  function threat(s, me) {   // ¿viene algo hacia mí? devuelve hacia dónde apartarse
+    if (Object.keys(mem.react).length > 60) mem.react = {};
+    for (const p of s.shots) {
+      const o = s.tanks[p.owner]; if (o && !foe(me, o)) continue;
+      const seen = mem.react[p.id] || (mem.react[p.id] = { ok: Math.random() < DODGE, at: s.t });
+      if (!seen.ok || s.t - seen.at < REACT) continue;
+      if (p.kind === 'shot') {
+        const rx = me.x - p.x, ry = me.y - p.y, v2 = p.vx * p.vx + p.vy * p.vy, t = (rx * p.vx + ry * p.vy) / v2;
+        if (t <= 0 || t > 0.9) continue;
+        const cx = p.x + p.vx * t - me.x, cy = p.y + p.vy * t - me.y;
+        if (Math.hypot(cx, cy) > CFG.tank.r + CFG.shot.r + 8) continue;
+        const side = (-p.vy * -cx + p.vx * -cy) >= 0 ? 1 : -1;   // salir hacia el lado contrario al impacto
+        return [-p.vy * side, p.vx * side];
+      }
+      const dx = me.x - p.tx, dy = me.y - p.ty;
+      if (Math.hypot(dx, dy) < CFG.lob.splash + CFG.tank.r + 10) return [dx || 1, dy];
+    }
+    return null;
+  }
   return (s, id) => {
     const I = emptyIntent(), me = s.tanks[id];
     if (me.dead || s.phase !== 'play') return I;
     const foes = s.tanks.filter(t => foe(me, t) && !t.dead);
     if (!foes.length) return I;
-    const T = foes.reduce((a, b) => dist2(me.x, me.y, a.x, a.y) <= dist2(me.x, me.y, b.x, b.y) ? a : b);  // el más cercano
-    const d = Math.hypot(T.x - me.x, T.y - me.y), los = clearLine(me.x, me.y, T.x, T.y, CFG.shot.r);
-    const diff = angDiff(Math.atan2(T.y - me.y, T.x - me.x) + mem.err, me.aim);   // err: puntería imperfecta
-    I.turn = Math.abs(diff) > 0.03 ? Math.sign(diff) : 0;
-    const want = los ? 200 : CFG.lob.range;               // con visión: distancia media; sin ella: alcance de parábola
-    I.my = d > want + 25 ? -1 : d < want - 25 ? 1 : 0;
-    if (s.t > mem.switchAt) { mem.strafe *= -1; mem.switchAt = s.t + 1.5 + Math.random() * 2; mem.err = (Math.random() - 0.5) * 0.3; }
-    I.mx = los || s.t < mem.detourUntil ? mem.strafe : 0;
-    if (s.t < (mem.backUntil || 0)) I.my = 1;
+    for (const t of foes) {   // velocidad suavizada de cada rival, para apuntar por delante
+      const o = mem.seen[t.id], vx = o ? (t.x - o.x) / CFG.STEP : 0, vy = o ? (t.y - o.y) / CFG.STEP : 0;
+      mem.seen[t.id] = { x: t.x, y: t.y, vx: o ? o.vx * 0.85 + vx * 0.15 : 0, vy: o ? o.vy * 0.85 + vy * 0.15 : 0 };
+    }
+    if (s.t > mem.retargetAt || !mem.target || s.tanks[mem.target].dead || !foe(me, s.tanks[mem.target])) {   // objetivo: visible, cerca y tocado
+      const score = t => Math.hypot(t.x - me.x, t.y - me.y) - (clearLine(me.x, me.y, t.x, t.y, CFG.shot.r) ? 150 : 0) - (CFG.tank.hp - t.hp) * 50;
+      mem.target = foes.reduce((a, b) => score(a) <= score(b) ? a : b).id; mem.retargetAt = s.t + 0.6 + Math.random() * 0.4;
+    }
+    const T = s.tanks[mem.target], v = mem.seen[T.id], d = Math.hypot(T.x - me.x, T.y - me.y);
+    const los = clearLine(me.x, me.y, T.x, T.y, CFG.shot.r);
+    const lead = los ? d / CFG.shot.speed : CFG.lob.flight;                 // tiempo hasta que llega la bola
+    const px = T.x + v.vx * lead, py = T.y + v.vy * lead, pd = Math.hypot(px - me.x, py - me.y);
+    const diff = angDiff(Math.atan2(py - me.y, px - me.x) + mem.err, me.aim);
+    I.turn = Math.abs(diff) > 0.03 ? Math.sign(diff) * Math.min(1, Math.abs(diff) * 6) : 0;
+    if (s.t > mem.switchAt) { mem.strafe *= -1; mem.switchAt = s.t + 1 + Math.random() * 1.5; mem.err = (Math.random() - 0.5) * 0.1; }
+    // movimiento: esquivar > marcha atrás si está encajado > mantener distancia + moverse de lado
+    const ux = (T.x - me.x) / (d || 1), uy = (T.y - me.y) / (d || 1), want = los ? 190 : CFG.lob.range;
+    const dodge = threat(s, me);
+    if (dodge) toIntent(I, me, ...dodge);
+    else if (s.t < mem.backUntil) toIntent(I, me, -ux, -uy);
+    else {
+      const k = d > want + 25 ? 1 : d < want - 25 ? -1 : 0, side = los || s.t < mem.detourUntil ? mem.strafe : 0;
+      toIntent(I, me, ux * k - uy * side, uy * k + ux * side);
+    }
     const busy = me.stun > 0 || me.windup > 0;
-    if (!busy && (I.mx || I.my) && dist2(me.x, me.y, mem.lx, mem.ly) < 0.05) {      // atascado: rodear
-      if ((mem.stuck += CFG.STEP) > 0.4) {   // atascado: rodear; si también se atasca rodeando, cambia de lado
-        if (s.t < mem.detourUntil) { mem.strafe *= -1; mem.backUntil = s.t + 0.8; }   // encajado: marcha atrás
+    if (!busy && (I.mx || I.my) && dist2(me.x, me.y, mem.lx, mem.ly) < 0.05) {
+      if ((mem.stuck += CFG.STEP) > 0.4) {   // atascado: rodear; si también se atasca rodeando, marcha atrás y cambia de lado
+        if (s.t < mem.detourUntil) { mem.strafe *= -1; mem.backUntil = s.t + 0.8; }
         mem.detourUntil = s.t + 2; mem.switchAt = s.t + 2; mem.stuck = 0;
       }
     } else mem.stuck = 0;
     mem.lx = me.x; mem.ly = me.y;
-    if (Math.abs(diff) < 0.08 && me.cd === 0 && Math.random() < 0.04) {             // pequeño tiempo de reacción
-      if (los) I.fire = true; else if (Math.abs(d - CFG.lob.range) < CFG.lob.splash) I.lob = true;
+    if (Math.abs(diff) < 0.07 && me.cd === 0 && !dodge && Math.random() < 0.08) {
+      const ally = s.tanks.some(a => a !== me && !a.dead && !foe(me, a) && dist2(a.x, a.y, me.x, me.y) < d * d &&
+        Math.abs((a.x - me.x) * Math.sin(me.aim) - (a.y - me.y) * Math.cos(me.aim)) < CFG.tank.r + CFG.shot.r &&
+        (a.x - me.x) * Math.cos(me.aim) + (a.y - me.y) * Math.sin(me.aim) > 0);   // compañero en medio: no dispara
+      if (los && !ally) I.fire = true;
+      else if (!los && Math.abs(pd - CFG.lob.range) < CFG.lob.splash * 0.8) I.lob = true;
     }
     return I;
   };
@@ -418,7 +512,7 @@ const Weapons = {
     if (t.dead || s.phase === 'over') return;
     t.hp -= dmg;
     if (t.hp <= 0) {
-      t.dead = 1; t.deadAt = s.t; s.fx.push({ kind: 'boom', x: t.x, y: t.y, r: 40, age: 0, life: 0.6 });
+      t.dead = 1; t.deadAt = s.t; s.fx.push({ kind: 'boom', x: t.x, y: t.y, r: 55, age: 0, life: 0.7 });
       const killer = s.tanks.find(k => k.id === by);
       if (killer && killer.id !== t.id) s.score[killer.team] = (s.score[killer.team] || 0) + 1;
     }
@@ -442,7 +536,7 @@ const Sim = {
       const alive = s.tanks.filter(t => !t.dead), w = alive[0];
       if (!alive.some(t => foe(w, t))) {   // gana el último tanque vivo, o el equipo del que solo quedan vivos
         Object.assign(s, { phase: 'over', winner: w ? w.id : null });
-        if (w) for (const t of s.tanks) if (t === w || (w.side != null && t.side === w.side)) s.wins[t.id] = (s.wins[t.id] || 0) + 1;   // ranking de la serie
+        if (w) for (const t of s.tanks) if (t === w || (w.side != null && t.side === w.side)) s.wins[t.key ?? t.id] = (s.wins[t.key ?? t.id] || 0) + 1;   // ranking de la serie
       }
     }
     for (const p of s.shots) (p.kind === 'shot' ? Sim.shot : Sim.lob)(s, p, dt);
@@ -453,12 +547,19 @@ const Sim = {
   },
   tank(s, t, I, dt) {
     if (t.dead) return;
-    t.cd = Math.max(0, t.cd - dt); t.stun = Math.max(0, t.stun - dt);
-    const lifting = t.windup > 0 || (t.stun > 0 && t.lastLob);                  // cañón arriba al lanzar
-    t.pitch += clamp((lifting ? CFG.lob.angle : 0) - t.pitch, -6 * dt, 6 * dt);
-    if (t.windup > 0 && (t.windup -= dt) <= 0) { t.windup = 0; Weapons.fireLob(s, t); }
+    Sim.timers(s, t, dt);
     if (t.stun > 0 || t.windup > 0) return;                                     // paralizado
     Sim.drive(s, t, I, dt);
+    Sim.trigger(s, t, I);
+  },
+  timers(s, t, dt) {   // recarga y parálisis; el cañón vuelve a su sitio justo cuando acaba la parálisis
+    t.cd = Math.max(0, t.cd - dt); t.stun = Math.max(0, t.stun - dt);
+    if (t.windup > 0) {                                                         // parábola: el cañón sube y lanza
+      t.pitch += clamp(CFG.lob.angle - t.pitch, -6 * dt, 6 * dt);
+      if ((t.windup -= dt) <= 0) { t.windup = 0; Weapons.fireLob(s, t); }
+    } else { const k = t.stun / CFG.fire.stun; t.pitch = (t.lastLob ? CFG.lob.angle : CFG.fire.kick) * k * k * (3 - 2 * k); }
+  },
+  trigger(s, t, I) {
     if (t.cd > 0) return;
     if (I.fire) { t.lastLob = false; Weapons.fireShot(s, t); }
     else if (I.lob) { t.lastLob = true; t.windup = CFG.lob.windup; }
@@ -480,7 +581,7 @@ const Sim = {
     for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) {
       const a = L[i], b = L[j];
       if (a.gone || b.gone || Math.abs((a.z || 0) - (b.z || 0)) > 2 * CFG.shot.r || dist2(a.x, a.y, b.x, b.y) > d) continue;
-      a.gone = b.gone = true; s.fx.push({ kind: 'boom', x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, r: 26, age: 0, life: 0.35 });
+      a.gone = b.gone = true; s.fx.push({ kind: 'boom', x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: ((a.z || 0) + (b.z || 0)) / 2, r: 26, age: 0, life: 0.35 });
     }
   },
   move(s, t, axis, d, r) { // eje a eje para deslizar por las paredes
@@ -495,7 +596,7 @@ const Sim = {
       p.gone = true; s.fx.push({ kind: 'spark', x: p.x, y: p.y, r: 10, age: 0, life: 0.2 }); return;
     }
     const hit = s.tanks.find(t => (!s.tanks[p.owner] || foe(s.tanks[p.owner], t)) && !t.dead && dist2(p.x, p.y, t.x, t.y) < (CFG.tank.r + CFG.shot.r) ** 2);
-    if (hit) { p.gone = true; Weapons.damage(s, hit, CFG.shot.dmg, p.owner); s.fx.push({ kind: 'spark', x: p.x, y: p.y, r: 14, age: 0, life: 0.25 }); }
+    if (hit) { p.gone = true; Weapons.damage(s, hit, CFG.shot.dmg, p.owner); s.fx.push({ kind: 'hit', x: p.x, y: p.y, r: 30, age: 0, life: 0.4 }); }
   },
   lob(s, p, dt) {
     const k = Math.min(1, (p.age += dt) / CFG.lob.flight);
@@ -509,14 +610,21 @@ const Sim = {
 const Render = (() => {
   const $ = id => document.getElementById(id), view = $('view'), hud = $('hud'), big = $('big'), sub = $('sub'), overlay = $('overlay'), board = $('board'), overBtns = $('overBtns');
   const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+  // resolución: en el móvil como mucho 1,5x; si los fotogramas van lentos, baja sola un poco (y nunca de 1x)
+  const MAX_PR = Math.min(matchMedia('(pointer: coarse)').matches ? 1.5 : 2, devicePixelRatio);
+  let pixelRatio = MAX_PR, slow = 0;
+  renderer.setPixelRatio(pixelRatio);
+  function adaptQuality(dt) {
+    slow = slow * 0.97 + (dt > 1 / 45 ? 1 : 0) * 0.03;                        // fracción reciente de fotogramas lentos
+    if (slow > 0.5 && pixelRatio > 1) { pixelRatio = Math.max(1, pixelRatio - 0.25); renderer.setPixelRatio(pixelRatio); resize(); slow = 0; }
+  }
   view.prepend(renderer.domElement);
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#8fc7e8'); scene.fog = new THREE.Fog('#8fc7e8', 1400, 2600);
   const camera = new THREE.PerspectiveCamera(45, CFG.W / CFG.H, 10, 4000);
   const CAM = { back: 150, up: 105, ahead: 120, lookUp: 15, smooth: 8 };   // cámara en 3ª persona
-  const camLook = new THREE.Vector3();
+  const camLook = new THREE.Vector3(), V = new THREE.Vector3(), V2 = new THREE.Vector3();   // V, V2: vectores reutilizables
   const P = (x, y) => [x - CFG.W / 2, y - CFG.H / 2];         // sim -> plano 3D
   const mat = c => new THREE.MeshLambertMaterial({ color: c });
   const box = (w, h, d, c) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(c)); m.castShadow = m.receiveShadow = true; return m; };
@@ -526,7 +634,7 @@ const Render = (() => {
   const sun = new THREE.DirectionalLight('#fff3dd', 0.85);
   sun.position.set(-300, 700, 300); sun.castShadow = true;
   Object.assign(sun.shadow.camera, { near: 10, far: 2000 });
-  sun.shadow.mapSize.set(2048, 2048); scene.add(sun);
+  sun.shadow.mapSize.set(MAX_PR > 1.5 ? 2048 : 1024, MAX_PR > 1.5 ? 2048 : 1024); scene.add(sun);
 
   // Suelo, borde y muros (desde MAP)
   const outer = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), mat('#6e9b4f'));
@@ -535,7 +643,7 @@ const Render = (() => {
   function buildLevel() {   // se reconstruye al cambiar de mapa
     if (level) scene.remove(level);
     level = new THREE.Group(); levelKey = MAP.id; scene.add(level);
-    const ground = new THREE.Mesh(new THREE.CircleGeometry(CFG.R, 96), mat('#c4a86c'));
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(CFG.R, 96), new THREE.MeshLambertMaterial({ map: checker(CFG.R * 2 / 25) }));   // casillas de 25 (un tanque mide 36)
     ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; level.add(ground);
     const rim = new THREE.Mesh(new THREE.CylinderGeometry(CFG.R + 14, CFG.R + 14, 16, 96, 1, true), new THREE.MeshLambertMaterial({ color: '#7d6c4e', side: THREE.DoubleSide }));
     rim.position.y = 8; rim.receiveShadow = true; level.add(rim);
@@ -543,26 +651,64 @@ const Render = (() => {
     inner.position.y = 8; level.add(inner);   // cara que se ve desde dentro de la arena
     const top = new THREE.Mesh(new THREE.RingGeometry(CFG.R, CFG.R + 14, 96), mat('#9c8a68'));
     top.rotation.x = -Math.PI / 2; top.position.y = 16; level.add(top);
-    for (const [x, y, w, h] of MAP.walls) addWall(x, y, w, h, CFG.wallH, '#8b6b4a');
+    if (MAP.walls.length) {   // todos los muros en un único objeto (una llamada de dibujo)
+      const walls = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat('#8b6b4a'), MAP.walls.length), M = new THREE.Matrix4();
+      MAP.walls.forEach(([x, y, w, h], i) => { const [px, pz] = P(x + w / 2, y + h / 2); walls.setMatrixAt(i, M.makeScale(w, CFG.wallH, h).setPosition(px, CFG.wallH / 2, pz)); });
+      walls.castShadow = walls.receiveShadow = true; level.add(walls);
+    }
     const half = CFG.W / 2 + 60;
     Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half }); sun.shadow.camera.updateProjectionMatrix();
   }
-  function addWall(x, y, w, h, H, c) { const m = box(w, H, h, c); const [px, pz] = P(x + w / 2, y + h / 2); m.position.set(px, H / 2, pz); level.add(m); }
+  let checkerTex = null;
+  function checker(rep) {   // cuadrícula muy suave sobre el color de la arena, solo como referencia del espacio
+    if (!checkerTex) {
+      const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
+      x.fillStyle = '#c4a86c'; x.fillRect(0, 0, 128, 128); x.fillStyle = '#b99d60'; x.fillRect(0, 0, 64, 64); x.fillRect(64, 64, 64, 64);
+      x.fillStyle = '#a3874f';   // líneas de rejilla entre casillas (1 px en cada borde: al repetirse forman 2 px)
+      for (const v of [0, 127]) { x.fillRect(v, 0, 1, 128); x.fillRect(0, v, 128, 1); }
+      x.fillRect(63, 0, 2, 128); x.fillRect(0, 63, 128, 2);
+      checkerTex = new THREE.CanvasTexture(c); checkerTex.wrapS = checkerTex.wrapT = THREE.RepeatWrapping;
+      checkerTex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    }
+    const t = checkerTex.clone(); t.needsUpdate = true; t.repeat.set(rep / 2, rep / 2); return t;
+  }
 
   // Tanques
   const COLORS = { p1: '#2f7de1', b1: '#d94040', b2: '#3fae4f', b3: '#e0b020', b4: '#9b59d0', b5: '#ef7f2a', b6: '#2bb5b5', b7: '#e85a9c' };
   const tankColor = t => t.color || COLORS[t.team] || '#d04545';
   function tankModel(c) {   // modelo compartido por la partida y la vista previa del perfil
     const r = CFG.tank.r, g = new THREE.Group();
-    for (const s of [-1, 1]) { const tr = box(r * 2.1, 10, 9, '#2a2a2a'); tr.position.set(0, 5, s * (r - 4)); g.add(tr); }
-    const hull = box(r * 1.9, 12, r * 1.5, c); hull.position.y = 12; g.add(hull);
-    const turret = new THREE.Group(); turret.position.y = 20; g.add(turret);
+    const tracks = [-1, 1].map(s => { const tr = box(r * 2.1, 10, 9, '#2a2a2a'); tr.position.set(0, 5, s * (r - 4)); g.add(tr); return tr; });
+    const body = new THREE.Group(); g.add(body);                                // carrocería: vibra con el motor (las orugas no)
+    const hull = box(r * 1.9, 12, r * 1.5, c); hull.position.y = 12; body.add(hull);
+    const turret = new THREE.Group(); turret.position.y = 20; body.add(turret);
     const dome = new THREE.Mesh(new THREE.CylinderGeometry(9, 11, 9, 16), mat(c)); dome.castShadow = true; turret.add(dome);
     const barrel = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, r + 12, 10), mat('#333'));
     const pivot = new THREE.Group(); turret.add(pivot);                         // pivote para levantar el cañón
     barrel.rotation.z = Math.PI / 2; barrel.position.x = (r + 12) / 2; barrel.castShadow = true; pivot.add(barrel);
     const paint = col => { hull.material.color.set(col); dome.material.color.set(col); };
-    return { g, turret, pivot, paint };
+    const seed = Math.random() * 100, rest = barrel.position.x;
+    // motor: vibración suave al ralentí (move 0) y algo más fuerte en marcha (move 1); recoil 1 -> 0 durante la parálisis; hit: destello al recibir un impacto
+    const animate = (now, recoil = 0, move = 0, hit = 0) => {
+      const t = now / 1000 + seed, a = 0.11 + 0.22 * move, w = 0.0022 + 0.0045 * move;
+      body.position.y = Math.sin(t * 50) * a + Math.sin(t * 33) * a * 0.4;
+      const h = hit * hit, q = (1 - hit) * 30;                                  // impacto: sacudida que se suma a la vibración (PUM)
+      body.rotation.x = Math.sin(t * 41) * w + Math.sin(q) * 0.12 * h; body.rotation.z = Math.sin(t * 36) * w + Math.sin(q * 0.8 + 1) * 0.09 * h;
+      body.position.x = Math.sin(q * 1.3) * 2.2 * h; body.position.z = Math.cos(q * 1.1) * 1.4 * h;
+      barrel.position.x = rest - 7 * recoil;
+    };
+    // restos: al morir el tanque queda desmontado y quemado en su sitio (y se monta de nuevo al reutilizarlo)
+    let color = c;
+    const wreck = on => {
+      const burnt = new THREE.Color(color).lerp(new THREE.Color('#1c1a18'), 0.7);
+      hull.material.color.copy(on ? burnt : new THREE.Color(color)); dome.material.color.copy(on ? burnt : new THREE.Color(color));
+      for (const m of [hull.material, dome.material]) m.emissive.setRGB(0, 0, 0);
+      body.position.set(0, on ? -3 : 0, 0); body.rotation.set(on ? 0.05 : 0, 0, on ? 0.14 : 0);
+      turret.position.set(on ? -14 : 0, on ? -12 : 20, on ? 20 : 0); turret.rotation.set(on ? 1.1 : 0, on ? 0.7 : 0, on ? 0.35 : 0);
+      tracks.forEach((tr, i) => { const s = i ? 1 : -1; tr.position.z = s * (r - 4 + (on ? 7 : 0)); tr.rotation.x = on ? s * 0.35 : 0; tr.position.y = on ? 3 : 5; });
+      barrel.position.x = rest;
+    };
+    return { g, turret, pivot, animate, wreck, paint: col => { color = col; paint(col); } };
   }
   function nameSprite(name) {   // texto del nombre como sprite (siempre mira a la cámara)
     const c = document.createElement('canvas'); c.width = 256; c.height = 64;
@@ -572,14 +718,14 @@ const Render = (() => {
     s.scale.set(72, 18, 1); s.position.y = 14; return s;
   }
   function makeTank(t) {
-    const { g, turret, pivot, paint } = tankModel(tankColor(t));
+    const { g, turret, pivot, paint, animate, wreck } = tankModel(tankColor(t));
     const bar = new THREE.Group(), seg = 12, gap = 2, n = CFG.tank.hp;   // un segmento por impacto
     const segs = Array.from({ length: n }, (_, i) => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(seg, 5), new THREE.MeshBasicMaterial({ color: '#5c5', transparent: true }));
-      m.position.x = (i - (n - 1) / 2) * (seg + gap); bar.add(m); return m;
+      m.position.x = (i - (n - 1) / 2) * (seg + gap); m.visible = SHOW_HP; bar.add(m); return m;
     });
     scene.add(g, bar);
-    return { g, turret, pivot, segs, bar, paint, color: tankColor(t) };
+    return { g, turret, pivot, segs, bar, paint, animate, wreck, color: tankColor(t) };
   }
   const aimRing = new THREE.Mesh(new THREE.RingGeometry(CFG.lob.splash - 3, CFG.lob.splash, 40),
                                  new THREE.MeshBasicMaterial({ color: '#c22', transparent: true, opacity: 0.8 }));
@@ -588,6 +734,48 @@ const Render = (() => {
   // Proyectiles y efectos: se sincronizan por id; los que ya no existen se quitan
   const shotGeo = new THREE.SphereGeometry(1, 12, 10), shotMat = mat('#222'), fxGeo = new THREE.SphereGeometry(1, 16, 12);
   const meshes = { tank: new Map(), shot: new Map() }, fxPool = [];
+  // Humo de los tanques tocados: partículas solo visuales (no forman parte del estado)
+  // Todo el humo es un único objeto (THREE.Points con un shader sencillo): una sola llamada de dibujo aunque haya cientos de bocanadas
+  const SMOKE_MAX = 500, smoke = [];
+  const smokeGeo = new THREE.BufferGeometry(), sPos = new Float32Array(SMOKE_MAX * 3), sCol = new Float32Array(SMOKE_MAX * 3), sSize = new Float32Array(SMOKE_MAX), sAlpha = new Float32Array(SMOKE_MAX);
+  smokeGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3)); smokeGeo.setAttribute('color', new THREE.BufferAttribute(sCol, 3));
+  smokeGeo.setAttribute('size', new THREE.BufferAttribute(sSize, 1)); smokeGeo.setAttribute('alpha', new THREE.BufferAttribute(sAlpha, 1));
+  const smokeMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uScale: { value: 1 } },
+    vertexShader: 'attribute float size; attribute float alpha; attribute vec3 color; varying float vA; varying vec3 vC; uniform float uScale;' +
+      'void main() { vA = alpha; vC = color; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = size * uScale / -mv.z; gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'varying float vA; varying vec3 vC; void main() { float d = length(gl_PointCoord - 0.5); if (d > 0.5) discard; gl_FragColor = vec4(vC, vA * (1.0 - smoothstep(0.3, 0.5, d))); }' });
+  const smokePts = new THREE.Points(smokeGeo, smokeMat); smokePts.frustumCulled = false; scene.add(smokePts);
+  let lastDraw = 0, hurtAt = -1e9, overAt = 0;
+  const tmpC = new THREE.Color();
+  function puff(x, z, heavy, own, y = 26) {   // own: el tuyo, más transparente para no taparte la vista
+    if (smoke.length >= SMOKE_MAX) return null;
+    const p = { x: x + (Math.random() - 0.5) * 8, y, z: z + (Math.random() - 0.5) * 8, age: 0, life: (heavy ? 1.6 : 1.2) * (own ? 0.6 : 1), size: (heavy ? 7 : 4.5) * (own ? 0.7 : 1),
+      op: (heavy ? 0.75 : 0.45) * (own ? 0.45 : 1), vx: (Math.random() - 0.5) * 8, vy: 14 + Math.random() * 8, vz: (Math.random() - 0.5) * 8, c: heavy ? '#2f2f2f' : '#9a9a9a' };
+    smoke.push(p); return p;
+  }
+  function deathBurst(x, z) {   // al morir: bola de fuego + gran humareda que se abre, y luego queda el humo normal de los restos
+    for (let i = 0; i < 26; i++) {
+      const p = puff(x, z, true, false, 14 + Math.random() * 14); if (!p) return;
+      const a = Math.random() * Math.PI * 2, v = 20 + Math.random() * 45, fire = i < 9;
+      Object.assign(p, { vx: Math.cos(a) * v, vz: Math.sin(a) * v, vy: 8 + Math.random() * 18, drag: 2.2, size: fire ? 9 : 11 + Math.random() * 6,
+                         life: fire ? 0.6 + Math.random() * 0.3 : 1.5 + Math.random() * 0.9, op: fire ? 0.95 : 0.8,
+                         c: fire ? (Math.random() < 0.5 ? '#ff8c1e' : '#ffcf4a') : Math.random() < 0.5 ? '#3a3a3a' : '#555' });
+    }
+  }
+  function stepSmoke(dt) {
+    let n = 0;
+    for (const p of smoke) {
+      const k = (p.age += dt) / p.life; if (k >= 1) continue;
+      if (p.drag) { const f = Math.exp(-p.drag * dt); p.vx *= f; p.vy *= f; p.vz *= f; }   // la humareda se abre y se frena
+      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+      sPos[n * 3] = p.x; sPos[n * 3 + 1] = p.y; sPos[n * 3 + 2] = p.z;
+      tmpC.set(p.c); sCol[n * 3] = tmpC.r; sCol[n * 3 + 1] = tmpC.g; sCol[n * 3 + 2] = tmpC.b;
+      sSize[n] = 2 * p.size * (0.6 + 1.4 * k); sAlpha[n] = p.op * (1 - k); smoke[n++] = p;
+    }
+    smoke.length = n; smokeGeo.setDrawRange(0, n);
+    for (const k of ['position', 'color', 'size', 'alpha']) smokeGeo.attributes[k].needsUpdate = true;
+    smokeMat.uniforms.uScale.value = renderer.domElement.height / (2 * Math.tan(camera.fov * Math.PI / 360));
+  }
   function sync(map, list, make, update) {
     const seen = new Set();
     for (const o of list) { seen.add(o.id); if (!map.has(o.id)) map.set(o.id, make(o)); update(map.get(o.id), o); }
@@ -598,8 +786,8 @@ const Render = (() => {
   function followCamera(me) {
     const now = performance.now(), k = 1 - Math.exp(-CAM.smooth * Math.min(0.1, (now - lastT) / 1000)); lastT = now;
     const [x, z] = P(me.x, me.y), c = Math.cos(me.aim), n = Math.sin(me.aim);
-    camera.position.lerp(new THREE.Vector3(x - c * CAM.back, CAM.up, z - n * CAM.back), k);
-    camLook.lerp(new THREE.Vector3(x + c * CAM.ahead, CAM.lookUp, z + n * CAM.ahead), k);
+    camera.position.lerp(V.set(x - c * CAM.back, CAM.up, z - n * CAM.back), k);
+    camLook.lerp(V2.set(x + c * CAM.ahead, CAM.lookUp, z + n * CAM.ahead), k);
     camera.lookAt(camLook);
   }
   let boardHtml = '';
@@ -607,15 +795,23 @@ const Render = (() => {
     board.hidden = !show; board.classList.toggle('cover', show && cover);
     if (!show) return;
     const esc = v => String(v).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
-    const rows = s.tanks.map(t => ({ t, w: (s.wins || {})[t.id] || 0 })).sort((a, b) => b.w - a.w || (a.t.dead ? 1 : 0) - (b.t.dead ? 1 : 0));
+    const rows = s.tanks.map(t => ({ t, w: (s.wins || {})[t.key ?? t.id] || 0 })).sort((a, b) => b.w - a.w || (a.t.dead ? 1 : 0) - (b.t.dead ? 1 : 0));
     const html = `<table><thead><tr><th>#</th><th>Jugador</th><th>Wins</th></tr></thead><tbody>${rows.map(({ t, w }, i) =>
       `<tr class="${t.id === localId ? 'me' : ''} ${t.dead && s.phase !== 'over' ? 'out' : ''}"><td>${i + 1}</td><td><i class="chip" style="background:${tankColor(t)}"></i>${esc(t.name || '')}${t.id === localId ? ' <small>(tú)</small>' : ''}</td><td>${w}</td></tr>`).join('')}</tbody></table>`;
     if (html !== boardHtml) board.innerHTML = boardHtml = html;
   }
   function spectatorCamera() {   // vista aérea de toda la arena
     const now = performance.now(), k = 1 - Math.exp(-3 * Math.min(0.1, (now - lastT) / 1000)); lastT = now;
-    camera.position.lerp(new THREE.Vector3(0, CFG.R * 2.1, CFG.R * 0.9), k);
-    camLook.lerp(new THREE.Vector3(0, 0, 0), k); camera.lookAt(camLook);
+    camera.position.lerp(V.set(0, CFG.R * 2.1, CFG.R * 0.9), k);
+    camLook.lerp(V2.set(0, 0, 0), k); camera.lookAt(camLook);
+  }
+  function winnerCamera(ts) {   // al acabar: la cámara se acerca al ganador, o encuadra a todo el equipo ganador
+    const now = performance.now(), k = 1 - Math.exp(-2.5 * Math.min(0.1, (now - lastT) / 1000)); lastT = now;
+    const pts = ts.map(t => P(t.x, t.y)), cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cz = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+    const spread = Math.max(...pts.map(([x, z]) => Math.hypot(x - cx, z - cz))), d = Math.max(120, spread * 2.8 + 70);
+    let dx = camera.position.x - cx, dz = camera.position.z - cz; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;   // mantiene el lado desde el que miraba
+    camera.position.lerp(V.set(cx + dx * d, d * 0.75, cz + dz * d), k);
+    camLook.lerp(V2.set(cx - dx * d * 0.3, 10, cz - dz * d * 0.3), k); camera.lookAt(camLook);   // mira un poco más allá: el ganador queda debajo del texto
   }
   function orbitCamera(s) {   // en el menú la cámara gira despacio sobre la arena
     const a = s.t * 0.15, R = CFG.W * 0.85;
@@ -634,23 +830,37 @@ const Render = (() => {
     sc.add(new THREE.HemisphereLight('#ffffff', '#556', 0.8)); const l = new THREE.DirectionalLight('#fff', 0.7); l.position.set(-60, 120, 80); sc.add(l);
     const t = tankModel(COLORS.p1); sc.add(t.g); t.turret.rotation.y = 0.35; t.pivot.rotation.z = 0.12;
     cam.position.set(70, 55, 80); cam.lookAt(0, 12, 0);
-    (function spin() { if (canvas.offsetParent) { t.g.rotation.y += 0.008; r2.render(sc, cam); } requestAnimationFrame(spin); })();
+    (function spin(now) { if (canvas.offsetParent) { t.g.rotation.y += 0.008; t.animate(now || 0); r2.render(sc, cam); } requestAnimationFrame(spin); })();
     return { setColor: c => t.paint(c) };
   };
   return draw;
   function draw(s, localId) {
     if (levelKey !== MAP.id) buildLevel();
+    const now = performance.now(), dt = Math.min(0.1, (now - (lastDraw || now)) / 1000); lastDraw = now;
+    stepSmoke(dt); adaptQuality(dt);
     sync(meshes.tank, s.tanks, makeTank, (m, t) => {
       if (m.color !== tankColor(t)) m.paint(m.color = tankColor(t));
-      m.g.visible = m.bar.visible = !t.dead;
+      m.bar.visible = !t.dead;
+      if (m.wrecked !== !!t.dead) { m.wreck(m.wrecked = !!t.dead); if (t.dead && s.phase !== 'menu' && s.t - (t.deadAt || 0) < 1) deathBurst(...P(t.x, t.y)); }
       if (m.labelName !== t.name) {   // los meshes se reutilizan entre partidas: el nombre se actualiza aquí
         if (m.label) m.bar.remove(m.label);
         m.label = t.name ? nameSprite(t.name) : null; m.labelName = t.name; if (m.label) m.bar.add(m.label);
       }
       if (m.label) m.label.visible = t.id !== localId;   // nombre solo de los rivales (solo hay nombres en multiplayer)
-      const [x, z] = P(t.x, t.y); m.g.position.set(x, 0, z); m.g.rotation.y = -t.hull; m.turret.rotation.y = t.hull - t.aim; m.pivot.rotation.z = t.pitch;
+      const [x, z] = P(t.x, t.y); m.g.position.set(x, 0, z); m.g.rotation.y = -t.hull;
+      if (!t.dead) { m.turret.rotation.y = t.hull - t.aim; m.pivot.rotation.z = t.pitch; }
+      const moved = Math.hypot(x - (m.lx ?? x), z - (m.lz ?? z)) > 0.05; m.lx = x; m.lz = z;
+      m.move = (m.move || 0) + ((moved ? 1 : 0) - (m.move || 0)) * 0.12;
+      if (m.hp != null && t.hp < m.hp && !t.dead) { m.hitAt = now; if (t.id === localId) hurtAt = now; }   // impacto recibido
+      m.hp = t.hp;
+      const hit = Math.max(0, 1 - (now - (m.hitAt || -1e9)) / 450);
+      if (!t.dead) { const k = clamp((t.stun || 0) / CFG.fire.stun, 0, 1); m.animate(now, k * k * (3 - 2 * k), m.move, hit); }
+      if (t.hp < CFG.tank.hp && s.phase !== 'menu') {   // humo: con 2 vidas un poco, con 1 mucho; los restos siguen humeando
+        m.smoke = (m.smoke || 0) + dt * (t.dead ? 14 : t.hp <= 1 ? 22 : 7);
+        for (; m.smoke >= 1; m.smoke--) puff(x, z, t.dead || t.hp <= 1, t.id === localId && !t.dead, t.dead ? 14 : 26);
+      }
       m.bar.position.set(x, m.bar.position.y || 46, z); m.bar.quaternion.copy(camera.quaternion);
-      m.segs.forEach((g, i) => { g.material.color.set(i < t.hp ? (t.hp > 1 ? '#5c5' : '#e53') : '#222'); g.material.opacity = i < t.hp ? 1 : 0.45; });
+      if (SHOW_HP) m.segs.forEach((g, i) => { g.material.color.set(i < t.hp ? (t.hp > 1 ? '#5c5' : '#e53') : '#222'); g.material.opacity = i < t.hp ? 1 : 0.45; });
       const mine = t.id === localId; m.bar.scale.setScalar(mine ? 0.45 : 1); m.bar.position.y = mine ? 38 : 46;   // la tuya, pequeña
     });
     sync(meshes.shot, s.shots, p => { const m = new THREE.Mesh(shotGeo, shotMat); m.castShadow = true; m.scale.setScalar(CFG.shot.r); scene.add(m); return m; },
@@ -659,27 +869,32 @@ const Render = (() => {
     s.fx.forEach((f, i) => {
       const m = fxPool[i] || (fxPool[i] = scene.add(new THREE.Mesh(fxGeo, new THREE.MeshBasicMaterial({ transparent: true }))).children.at(-1));
       const k = f.age / f.life, [x, z] = P(f.x, f.y);
-      m.visible = true; m.position.set(x, 18, z); m.scale.setScalar(f.r * (0.4 + 0.6 * k));
-      m.material.color.set(f.kind === 'boom' ? '#ff8c1e' : '#ffe678'); m.material.opacity = 1 - k;
+      m.visible = true; m.position.set(x, 20 + (f.z || 0), z); m.scale.setScalar(f.r * (0.4 + 0.6 * k));   // f.z: altura (choques en el aire)
+      m.material.color.set(f.kind === 'boom' ? '#ff8c1e' : f.kind === 'hit' ? '#ff5a1e' : '#ffe678'); m.material.opacity = 1 - k;
     });
     const me = s.tanks.find(t => t.id === localId), menu = s.phase === 'menu';
-    hud.hidden = menu; document.body.classList.toggle('playing', !menu && !me.dead && s.phase !== 'over');
+    hud.hidden = menu; document.body.classList.toggle('playing', !menu && !me.dead && s.phase !== 'over'); document.body.classList.toggle('ingame', !menu);
     if (menu) { aimRing.visible = false; big.textContent = sub.textContent = ''; board.hidden = true; overBtns.hidden = true; orbitCamera(s); renderer.render(scene, camera); return; }
     aimRing.visible = !me.dead; aimRing.material.opacity = me.cd ? 0.25 : 0.8;   // dónde caerá la parábola
     { const [x, z] = P(...Weapons.lobTarget(me)); aimRing.position.x = x; aimRing.position.z = z; }
-    if (me.dead) spectatorCamera(); else followCamera(me);
-    hud.textContent = `Vida: ${Math.max(0, me.hp)}   ·   Rivales: ${s.tanks.filter(t => foe(me, t) && !t.dead).length}`;
     const over = s.phase === 'over', w = over && s.winner != null ? s.tanks[s.winner] : null;
+    if (over) aimRing.visible = false;
+    if (w) winnerCamera(s.tanks.filter(t => t === w || (w.side != null && t.side === w.side && !t.dead)));
+    else if (me.dead) spectatorCamera(); else followCamera(me);
+    { const h = Math.max(0, 1 - (now - hurtAt) / 450);
+      if (h > 0 && !me.dead && !over) camera.position.add(V.set((Math.random() - 0.5) * 7 * h, (Math.random() - 0.5) * 5 * h, (Math.random() - 0.5) * 7 * h)); }
+    hud.textContent = `Vida: ${Math.max(0, me.hp)}   ·   Rivales: ${s.tanks.filter(t => foe(me, t) && !t.dead).length}`;
     let msg = '', note = '';
-    if (over) { const mine = w && !foe(me, w) || s.winner === localId; msg = mine ? 'YOU WIN!' : w ? 'YOU LOSE!' : 'EMPATE';
-      if (w && w.side != null) note = `Gana el equipo ${TEAMS[w.side].name}`; else if (w && !mine && w.name) note = `Gana ${w.name}`; }
+    if (over) { msg = !w ? 'EMPATE' : w.side != null ? `${TEAMS[w.side].en} Wins!` : `${(w.name || '').replace(/^🖥️ /, '')} Wins!`;   // la cámara va al ganador
+      note = w && !foe(me, w) ? '¡Has ganado!' : ''; }
     else if (me.dead) { msg = s.t - (me.deadAt || 0) < 2 ? 'YOU LOSE!' : ''; note = 'Modo espectador'; }
     else msg = s.phase === 'countdown' ? String(Math.ceil(s.timer)) : s.timer < 0.8 ? 'GO!' : '';
     if (big.textContent !== msg) big.textContent = msg;
     if (sub.textContent !== note) sub.textContent = note;
-    drawBoard(s, localId, over || Keyboard.board() || Touch.board(), !over);
+    if (over && !overAt) overAt = now; if (!over) overAt = 0;
+    drawBoard(s, localId, (over && now - overAt > 3000) || Keyboard.board() || Touch.board(), !over);   // al acabar: 3 s de cámara al ganador y luego el ranking
     overBtns.hidden = !(me.dead || over); overBtns.dataset.over = over;
-    overlay.classList.toggle('spec', !!me.dead && !over);   // espectador: botones abajo para no tapar la vista
+    overlay.classList.toggle('spec', !!me.dead && !over); overlay.classList.toggle('over', over);   // espectador: botones abajo para no tapar la vista
     renderer.render(scene, camera);
   };
 })();
@@ -713,10 +928,11 @@ const Profile = (() => {
   $('ready').onclick = () => {
     me.name = $('pname').value.trim().slice(0, 14);
     try { localStorage.setItem('tanques.me', JSON.stringify(me)); } catch {}
-    show(); Menu.go('main');
+    done = true; show(); Menu.go('main');
   };
+  let done = false;   // ya eligió tanque en esta sesión
   show();
-  return { me };
+  return { me, done: () => done };
 })();
 
 // ===== MENU: START -> Mi Tanque -> menú principal -> partida (single) o online =====
@@ -788,8 +1004,9 @@ const Menu = (() => {
     onPreview({ bots: list.length - 1, map: c.map, level: c.level });
   }
   leaveHooks.setup = () => { if (lobby) { const l = lobby; lobby = null; l.onLeave(); } };
-  $('startBtn').onclick = () => go(Profile.me.name ? 'main' : 'tank');   // con el tanque ya elegido, directo al menú
-  $('soloBtn').onclick = () => { lobby = null; go('setup'); paint(); };
+  $('startBtn').onclick = () => go(Profile.done() ? 'main' : 'tank');   // Mi Tanque la primera vez; luego, directo al menú
+  const solo1 = () => { lobby = null; go('setup'); paint(); };
+  $('soloBtn').onclick = solo1;
   $('setupBack').onclick = () => go(back());
   $('play').onclick = () => {
     if (lobby) return lobby.onGo();
@@ -808,6 +1025,7 @@ const Menu = (() => {
     }
   });
   return { show(play, preview) { onPlay = play; onPreview = preview; root.hidden = false; go('start'); },
+           reopen(play, preview) { onPlay = play; onPreview = preview; root.hidden = false; }, solo: solo1,
            opts: () => ({ ...solo }), go,
            lobby(room, l) { lobby = { ...l, room }; if (current !== 'setup') go('setup'); paint(); },   // la sala online se repinta con cada cambio
            inLobby: () => current === 'setup' && !!lobby,
@@ -843,6 +1061,7 @@ const DemoNet = (() => {
     leave() { stop(); if (room) { room.players = room.players.filter(p => !p.you); if (room.id === 'mine') rooms.splice(rooms.indexOf(room), 1); } room = null; },
     start() { stop(); const r = this.last = { ...room, players: [...room.players] }; this.leave(); emit('start', r); },
     rematch() { if (this.last) emit('start', this.last); },
+    toLobby() { if (this.last) { room = { ...this.last, id: 'mine' }; rooms.push(room); emit('lobby', room); } },
   };
 })();
 // Cliente real: habla con server.js por WebSocket
@@ -854,6 +1073,7 @@ const WsNet = url => {
     if (m.t === 'rooms' && pendingList) { pendingList(m.rooms); pendingList = null; }
     else if (m.t === 'room') bus.emit('room', mark(m.room));
     else if (m.t === 'start') bus.emit('start', mark(m.room));
+    else if (m.t === 'lobby') bus.emit('lobby', mark(m.room));
     else if (m.t === 'input') bus.emit('input', m);
     else if (m.t === 'state') bus.emit('state', m.s);
     else if (m.t === 'left') bus.emit('left', m.id);
@@ -877,13 +1097,14 @@ const WsNet = url => {
     leave: () => tx({ t: 'leave' }),
     start: () => tx({ t: 'start' }),
     rematch: () => tx({ t: 'rematch' }),
+    toLobby: () => tx({ t: 'lobby' }),
     sendInput: i => tx({ t: 'input', i }),
     sendState: s => tx({ t: 'state', s }),
   };
 };
 // Dirección del servidor. Vacía = el mismo sitio desde el que se abre el juego (así funciona en Render).
 // Para jugar online abriendo el HTML en local, pon aquí la URL, p. ej. 'wss://tanques.onrender.com'.
-const GAME_VERSION = '8';   // súbelo cuando cambie el protocolo: no se mezclan versiones en una partida
+const GAME_VERSION = '11';   // súbelo cuando cambie el protocolo: no se mezclan versiones en una partida
 const SERVER_URL = 'wss://tanques-server-wbpm.onrender.com';
 const WS_URL = SERVER_URL || (/^https?:$/.test(location.protocol) && !/claude|anthropic|usercontent/.test(location.hostname) ? location.origin.replace(/^http/, 'ws') : '');
 let Net = DemoNet;   // Online.connect() pasa a WsNet si el servidor responde
@@ -891,7 +1112,7 @@ let Net = DemoNet;   // Online.connect() pasa a WsNet si el servidor responde
 // ===== ONLINE: crear / unirse; la sala usa la pantalla de partida del menú =====
 const Online = (() => {
   const $ = id => document.getElementById(id), me = Profile.me;
-  let onStart = () => {}, live = null;
+  let onStart = () => {}, onLobby = () => {}, live = null;
   const status = (txt, demo) => { $('netStatus').textContent = txt; $('netStatus').classList.toggle('demo', !!demo); };
   async function connect() {   // intenta el servidor real; si no hay, se queda en modo demo
     if (Net.mode === 'online' || !WS_URL) return status(Net.mode === 'online' ? '' : 'Modo demo: sin servidor, las salas y los jugadores son simulados.', Net.mode !== 'online');
@@ -917,44 +1138,53 @@ const Online = (() => {
   $('refresh').onclick = refresh;
   $('roomList').onclick = e => { const id = e.target.dataset.join; if (id) Net.joinRoom(id, me); };
   // Sala en vivo: cada cambio (jugadores que entran, ajustes del anfitrión) repinta la pantalla de partida
-  bus.on('room', r => {
-    if (!['online', 'join', 'setup'].includes(Menu.current())) return;
-    status('');
-    Menu.lobby({ ...r, bots: r.bots || 0 }, { host: !!r.players[0].you, onChange: s => Net.settings(s), onGo: () => Net.start(), onLeave: () => Net.leave() });
-  });
+  const show = r => Menu.lobby({ ...r, bots: r.bots || 0 }, { host: !!r.players[0].you, onChange: s => Net.settings(s), onGo: () => Net.start(), onLeave: () => Net.leave() });
+  bus.on('room', r => { if (['online', 'join', 'setup'].includes(Menu.current())) { status(''); show(r); } });
+  bus.on('lobby', r => { onLobby(); show(r); });   // el anfitrión vuelve a los ajustes al acabar: todos con él
   const hostMark = ps => ps.map((p, i) => i ? p : { ...p, name: '🖥️ ' + p.name });   // icono de PC: así se sabe quién es el anfitrión durante la partida
   bus.on('start', r => onStart({ map: r.map, level: r.level ?? 5, roster: lineup(hostMark(r.players), r.bots || 0, r), localId: r.players.findIndex(p => p.you), online: Net.mode === 'online' }));
   bus.on('error', msg => { if (Menu.current() !== 'online') Menu.go('online'); status(msg, true); });
   bus.on('closed', msg => { if (Menu.inLobby()) { Menu.go('online'); status(msg, true); } });
-  return { onStart(f) { onStart = f; }, status };
+  return { onStart(f) { onStart = f; }, onLobby(f) { onLobby = f; }, status };
 })();
 
 // ===== GAME: bucle con timestep fijo =====
 const Game = (() => {
   let state, controllers, acc = 0, last = performance.now(), localId = 0, mode = 'local', remote = {}, roster = [], tick = 0;
   // Cliente online: predicción del tanque propio + interpolación del resto (menos lag)
-  let me = null, localCd = 0, localStun = 0, pressed = {}, snaps = [];
+  let mine = null, ghosts = null, pressed = {}, snaps = [], sessionWins = {};   // mine: mi tanque predicho (pose + arma); ghosts: mis balas, al instante
   const POSE = ['x', 'y', 'aim', 'hull'], pose = t => Object.fromEntries(POSE.map(k => [k, t[k]]));
   // Controladores por id de tanque: teclado para el jugador, IA para el resto (fase 3: jugadores remotos).
   // mode: local (contra IA) | host (simula y envía el estado) | client (envía teclas y pinta el estado recibido)
   function start({ map, level, roster: r, localId: lid = 0, online = false }, wins = {}) {   // roster: jugadores y bots, en orden de tanque
-    loadMap(map, level, r.length); roster = r; localId = lid; remote = {};
+    loadMap(map, level, r); roster = r; localId = lid; remote = {};
     mode = online ? (lid === 0 ? 'host' : 'client') : 'local';
     state = State.create(r.length - 1, 'countdown', r, wins);
     controllers = Object.fromEntries(state.tanks.map(t => [t.id, t.id === localId ? Input.intent
-      : mode === 'host' && !r[t.id].bot ? () => remote[t.id] || emptyIntent() : Bot()]));
+      : mode === 'host' && !r[t.id].bot ? remoteIntent(t.id) : Bot()]));
     document.body.dataset.role = mode;
-    me = pose(state.tanks[localId]); localCd = localStun = 0; pressed = {}; snaps = [];
+    mine = { ...state.tanks[localId] }; ghosts = { shots: [], fx: [], score: {}, nextId: 1e6, phase: 'play', tanks: [] }; pressed = {}; snaps = [];
   }
-  function clientStep(dt) {
+  const remoteIntent = id => () => {   // disparo pendiente de un jugador remoto: se guarda hasta que su tanque pueda disparar
+    const q = remote[id], t = state.tanks[id]; if (!q) return emptyIntent();
+    if (state.t - q.at > 0.4) q.fire = q.lob = false;
+    const I = { ...emptyIntent(), fire: !!q.fire, lob: !!q.lob };
+    if (!t.cd && !t.stun && !t.windup) q.fire = q.lob = false;
+    return I;
+  };
+  function clientStep(dt) {   // el cliente mueve y dispara su tanque al momento; el anfitrión decide los impactos
     const I = Input.intent(), t = state.tanks[localId];
-    pressed.fire = pressed.fire || I.fire; pressed.lob = pressed.lob || I.lob;   // no perder toques cortos
-    localCd = Math.max(0, localCd - dt); localStun = Math.max(0, localStun - dt);
+    ghosts.tanks = state.tanks.map(o => ({ ...o })); ghosts.fx = [];   // copias: las balas fantasma no tocan el estado real
     if (state.phase === 'play' && t && !t.dead) {
-      if ((I.fire || I.lob) && !localCd) { localCd = CFG.fire.cd; localStun = CFG.fire.stun + (I.fire ? 0 : CFG.lob.windup); }
-      if (!localStun) { const ghost = { ...t, ...me }; Sim.drive(state, ghost, I, dt); me = pose(ghost); }
+      Sim.timers(ghosts, mine, dt);
+      if (!mine.stun && !mine.windup) {
+        Sim.drive(state, mine, I, dt);
+        if (!mine.cd && (I.fire || I.lob)) { pressed.fire = pressed.fire || I.fire; pressed.lob = pressed.lob || I.lob; Sim.trigger(ghosts, mine, I); }
+      }
     }
-    if (tick % 2 === 0) { Net.sendInput({ fire: !!pressed.fire, lob: !!pressed.lob, p: me }); pressed = {}; }   // 30 Hz
+    for (const p of ghosts.shots) (p.kind === 'shot' ? Sim.shot : Sim.lob)(ghosts, p, dt);
+    ghosts.shots = ghosts.shots.filter(p => !p.gone);
+    if (tick % 2 === 0 || pressed.fire || pressed.lob) { Net.sendInput({ fire: !!pressed.fire, lob: !!pressed.lob, p: pose(mine) }); pressed = {}; }   // 30 Hz; el disparo, al instante
   }
   function view() {   // pinta un paso por detrás, interpolando entre las dos últimas fotos del anfitrión
     let v = state;
@@ -965,13 +1195,16 @@ const Game = (() => {
         tanks: b.s.tanks.map(tb => { const ta = a.s.tanks[tb.id]; return ta ? { ...tb, x: L(ta.x, tb.x), y: L(ta.y, tb.y), aim: A(ta.aim, tb.aim), hull: A(ta.hull, tb.hull), pitch: L(ta.pitch, tb.pitch) } : tb; }),
         shots: b.s.shots.map(pb => { const pa = a.s.shots.find(p => p.id === pb.id); return pa ? { ...pb, x: L(pa.x, pb.x), y: L(pa.y, pb.y), z: L(pa.z || 0, pb.z || 0) } : pb; }) };
     }
-    v.tanks = v.tanks.map(t => t.id === localId ? { ...t, ...me } : t);   // mi tanque: siempre la versión local
+    const own = ['cd', 'stun', 'windup', 'pitch', 'lastLob'].reduce((o, k) => (o[k] = mine[k], o), pose(mine));
+    v = { ...v, tanks: v.tanks.map(t => t.id === localId ? { ...t, ...own } : t),   // mi tanque y mis balas: siempre la versión local
+          shots: v.shots.filter(p => p.owner !== localId).concat(ghosts.shots) };
     return v;
   }
   bus.on('input', m => {   // el anfitrión acepta la posición que manda cada jugador y ejecuta sus disparos
     const i = roster.findIndex(p => p.id === m.id), t = state.tanks[i];
     if (mode !== 'host' || i <= 0 || !t) return;
-    remote[i] = { fire: !!m.i.fire, lob: !!m.i.lob };
+    const q = remote[i] || (remote[i] = {});
+    if (m.i.fire || m.i.lob) Object.assign(q, { fire: !!m.i.fire, lob: !!m.i.lob, at: state.t });
     const p = m.i.p;
     if (p && !t.dead && state.phase === 'play' && POSE.every(k => Number.isFinite(p[k])) && !hitsWall(p.x, p.y, CFG.tank.r - 2) && inArena(p.x, p.y, CFG.tank.r - 2))
       Object.assign(t, { x: p.x, y: p.y, aim: p.aim, hull: p.hull });
@@ -981,19 +1214,33 @@ const Game = (() => {
   bus.on('closed', () => { if (mode === 'client') { menu(); Online.status('El anfitrión ha cerrado la partida.', true); } });
   function preview({ bots, map, level }) { const t = state ? state.t : 0; loadMap(map, level, bots + 1); state = State.create(bots, 'menu'); state.t = t; controllers = {}; }   // fondo del menú
   let lastOpts;
-  const sameLineup = (a, b) => { const k = o => o && JSON.stringify([o.map, o.roster.map(p => [p.key, p.side])]); return !!a && k(a) === k(b); };
-  function begin(o) {   // las victorias se mantienen mientras se juegue con la misma gente (rematch)
-    const keep = sameLineup(o, lastOpts) && state && state.wins ? state.wins : {};
-    lastOpts = o; start(o, keep);
+  function begin(o) {   // las wins se mantienen en rematch y al cambiar ajustes; se ponen a 0 al salir al menú
+    lastOpts = o; start(o, sessionWins); sessionWins = state.wins;
   }
-  function menu() { lastOpts = null; if (mode !== 'local') Net.leave(); mode = 'local'; document.body.dataset.role = mode; preview(Menu.opts()); Menu.show(begin, preview); }
+  function menu() { lastOpts = null; sessionWins = {}; if (mode !== 'local') Net.leave(); mode = 'local'; document.body.dataset.role = mode; preview(Menu.opts()); Menu.show(begin, preview); }
   // Demo online: los demás jugadores los controla la IA hasta que haya servidor
   Online.onStart(o => { Menu.hide(); begin(o); });
   menu();
   document.getElementById('restart').onclick = e => { e.target.blur(); if (mode === 'host') Net.rematch(); else begin(lastOpts); };
+  function settings() {   // fin de partida -> pantalla de ajustes (sin perder las wins)
+    if (mode === 'host') return Net.toLobby();
+    preview(Menu.opts()); Menu.reopen(begin, preview); Menu.solo();
+  }
+  Online.onLobby(() => { mode = 'local'; document.body.dataset.role = mode; Menu.reopen(begin, preview); });
+  // Botón Exit: mini menú (EXIT, Ajustes de sala, Atrás). En single player la partida se pausa mientras está abierto
+  let paused = false;
+  const pauseEl = document.getElementById('pause'), pause = on => { paused = on; pauseEl.hidden = !on; if (on) document.activeElement.blur(); };
+  document.getElementById('exitBtn').onclick = e => { e.target.blur(); pause(true); };
+  document.getElementById('pBack').onclick = () => pause(false);
+  document.getElementById('pExit').onclick = () => { pause(false); menu(); };
+  document.getElementById('pCfg').onclick = () => { pause(false); settings(); };
+  addEventListener('keydown', e => { if (e.key === 'Escape' && document.getElementById('menu').hidden && state.phase !== 'menu') pause(!paused); });
+  document.getElementById('roomCfg').onclick = e => { e.target.blur(); settings(); };
   document.getElementById('toMenu').onclick = e => { e.target.blur(); menu(); };
   function frame(now) {
     acc += Math.min(0.25, (now - last) / 1000); last = now;
+    if (paused && state.phase === 'menu') pause(false);
+    if (paused && mode === 'local') acc = 0;
     while (acc >= CFG.STEP) {
       acc -= CFG.STEP; tick++;
       if (mode === 'client') { clientStep(CFG.STEP); continue; }
