@@ -17,7 +17,7 @@ let nextId = 1;
 const send = (ws, msg) => ws.readyState === 1 && ws.send(JSON.stringify(msg));
 const clean = (s, n) => String(s || '').replace(/[<>]/g, '').trim().slice(0, n);
 const COLOR = /^#[0-9a-f]{6}$/i;
-const publicRoom = r => ({ id: r.id, name: r.name, map: r.map, started: r.started, v: r.v,
+const publicRoom = r => ({ id: r.id, name: r.name, map: r.map, level: r.level, started: r.started, v: r.v,
   players: r.players.map((p, i) => ({ id: p.id, name: p.name, color: p.color, host: i === 0 })) });
 const lobbyList = () => [...rooms.values()].filter(r => !r.started).map(publicRoom);
 const broadcastRoom = r => r.players.forEach(p => send(p.ws, { t: 'room', room: publicRoom(r) }));
@@ -45,7 +45,7 @@ wss.on('connection', ws => {
       case 'list': return send(ws, { t: 'rooms', rooms: lobbyList() });
       case 'create': {
         leave(ws);
-        const room = { id: String(nextId++), name: clean(m.name, 24) || 'Partida', map: MAPS.includes(m.map) ? m.map : 'S', v: clean(m.v, 10), started: false, players: [] };
+        const room = { id: String(nextId++), name: clean(m.name, 24) || 'Partida', map: MAPS.includes(m.map) ? m.map : 'S', v: clean(m.v, 10), level: Math.max(0, Math.min(5, Math.round(+m.level))) || (m.level === 0 ? 0 : 5), started: false, players: [] };
         rooms.set(room.id, room);
         return joinRoom(room);
       }
@@ -60,6 +60,9 @@ wss.on('connection', ws => {
       case 'start':
         if (!isHost || r.players.length < 2) return;
         r.started = true;
+        return r.players.forEach(p => send(p.ws, { t: 'start', room: publicRoom(r) }));
+      case 'rematch':   // el anfitrión vuelve a empezar con los mismos jugadores
+        if (!isHost || !r.started) return;
         return r.players.forEach(p => send(p.ws, { t: 'start', room: publicRoom(r) }));
       case 'input':   // jugador -> anfitrión
         if (r && r.started && !isHost) send(r.players[0].ws, { t: 'input', id: ws.id, i: m.i });
