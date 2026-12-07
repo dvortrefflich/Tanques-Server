@@ -3,7 +3,7 @@
 const http = require('http'), fs = require('fs'), path = require('path');
 const { WebSocketServer } = require('ws');
 
-const PORT = process.env.PORT || 3000, MAX_PLAYERS = 8, MAPS = ['S', 'M', 'L'];
+const PORT = process.env.PORT || 3000, MAX_PLAYERS = 8, MAPS = ['S', 'M', 'L', 'XL'];
 const page = () => fs.readFileSync(path.join(__dirname, 'index.html'));
 
 const server = http.createServer((req, res) => {
@@ -71,6 +71,10 @@ wss.on('connection', ws => {
         if (!isHost || r.players.length + r.bots < 2) return;
         r.started = true;
         return r.players.forEach(p => send(p.ws, { t: 'start', room: publicRoom(r) }));
+      case 'lobby':   // el anfitrión vuelve con todos a la pantalla de ajustes
+        if (!isHost || !r.started) return;
+        r.started = false;
+        return r.players.forEach(p => send(p.ws, { t: 'lobby', room: publicRoom(r) }));
       case 'rematch':   // el anfitrión vuelve a empezar con los mismos jugadores
         if (!isHost || !r.started) return;
         return r.players.forEach(p => send(p.ws, { t: 'start', room: publicRoom(r) }));
