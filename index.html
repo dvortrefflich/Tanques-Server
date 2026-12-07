@@ -214,6 +214,7 @@
 </div>
 <script>
 'use strict';
+// ===== SHARED START: desde aquí hasta SHARED END lo usa también server.js (la partida corre en el servidor). Nada de DOM aquí. =====
 // ===== CONFIG: todos los números ajustables en un sitio =====
 const CFG = {
   W: 560, H: 560, STEP: 1 / 60, countdown: 3,
@@ -344,72 +345,7 @@ const State = {
   },
 };
 
-// ===== INPUT: los controladores producen "intenciones" (teclado ahora, bot/red después) =====
 const emptyIntent = () => ({ mx: 0, my: 0, turn: 0, fire: false, lob: false });
-const Keyboard = (() => {
-  const down = new Set(), taps = new Set();   // taps: toques muy cortos que no deben perderse
-  const GAME_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyO', 'KeyP', 'KeyL', 'Space', 'Tab'];
-  addEventListener('keydown', e => { if (GAME_KEYS.includes(e.code) && !['BUTTON', 'INPUT'].includes(document.activeElement.tagName)) e.preventDefault(); down.add(e.code); taps.add(e.code); });
-  addEventListener('keyup', e => down.delete(e.code));
-  addEventListener('blur', () => down.clear());
-  const k = c => down.has(c) ? 1 : 0;
-  const tap = c => { const t = down.has(c) || taps.has(c); taps.delete(c); return t; };
-  return { board: () => down.has('Tab'), intent: () => ({ mx: k('KeyD') - k('KeyA'), my: k('KeyS') - k('KeyW'), turn: k('KeyP') - k('KeyO'),
-                            fire: tap('Space'), lob: tap('KeyL') }) };
-})();
-
-// ===== TOUCH: controles para móvil (joystick a la izquierda, arrastrar a la derecha para girar, 2 botones) =====
-const Touch = (() => {
-  const on = matchMedia('(pointer: coarse)').matches;
-  if (!on) return { on, intent: emptyIntent, board: () => false };
-  document.body.classList.add('touch');
-  // Pantalla completa (oculta la barra de la URL): el navegador solo deja pedirla tras un toque del jugador
-  const full = () => { const d = document.documentElement, f = d.requestFullscreen || d.webkitRequestFullscreen;
-    if (!f || document.fullscreenElement || document.webkitFullscreenElement) return;
-    Promise.resolve(f.call(d, { navigationUI: 'hide' })).then(() => screen.orientation?.lock?.('landscape')).catch(() => {}); };
-  const arm = () => addEventListener('pointerup', full, { once: true });   // el navegador solo la concede tras un toque
-  arm();
-  const isFull = () => document.fullscreenElement || document.webkitFullscreenElement;
-  for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { if (!isFull()) arm(); });   // al salir (p. ej. cambiar a WhatsApp), el siguiente toque la recupera
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && !isFull()) arm(); });
-  const fsBtn = document.getElementById('fsBtn');
-  if (!document.documentElement.requestFullscreen && !document.documentElement.webkitRequestFullscreen) fsBtn.hidden = true;   // iPhone: no lo permite
-  fsBtn.addEventListener('pointerdown', e => e.stopPropagation());
-  fsBtn.addEventListener('click', e => { e.stopPropagation(); full(); });
-  const $ = id => document.getElementById(id), layer = $('touch'), base = $('stick'), knob = $('knob'), R = 50;
-  let move = null, aim = null, mx = 0, my = 0, turn = 0;
-  const taps = new Set(), dz = v => Math.abs(v) < 0.25 ? 0 : v;
-  layer.addEventListener('pointerdown', e => {
-    const b = e.target.closest('[data-btn]');
-    if (b) { taps.add(b.dataset.btn); b.classList.add('on'); return; }
-    if (e.clientX < innerWidth / 2 && !move) {   // joystick flotante: aparece donde pones el dedo
-      move = { id: e.pointerId, x: e.clientX, y: e.clientY };
-      base.style.left = e.clientX + 'px'; base.style.top = e.clientY + 'px'; base.classList.add('on');
-    } else if (!aim) aim = { id: e.pointerId, x: e.clientX };
-  });
-  layer.addEventListener('pointermove', e => {
-    if (move && e.pointerId === move.id) {
-      let dx = e.clientX - move.x, dy = e.clientY - move.y; const d = Math.hypot(dx, dy);
-      if (d > R) { dx *= R / d; dy *= R / d; }
-      mx = dx / R; my = dy / R; knob.style.transform = `translate(${dx}px,${dy}px)`;
-    } else if (aim && e.pointerId === aim.id) turn = clamp((e.clientX - aim.x) / 60, -1, 1);
-  });
-  const end = e => {
-    if (move && e.pointerId === move.id) { move = null; mx = my = 0; knob.style.transform = ''; base.classList.remove('on'); base.style.left = base.style.top = ''; }
-    if (aim && e.pointerId === aim.id) { aim = null; turn = 0; }
-    document.querySelectorAll('[data-btn].on').forEach(b => b.classList.remove('on'));
-  };
-  layer.addEventListener('pointerup', end); layer.addEventListener('pointercancel', end);
-  let board = false;
-  $('tabBtn').addEventListener('pointerdown', e => { e.stopPropagation(); board = true; });
-  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) $('tabBtn').addEventListener(ev, () => { board = false; });
-  return { on, board: () => board, intent() { const f = taps.has('fire'), l = taps.has('lob'); taps.clear();
-    return { mx: dz(mx), my: dz(my), turn: Math.abs(turn) < 0.15 ? 0 : turn, fire: f, lob: l }; } };
-})();
-const Input = { intent() {   // teclado + táctil combinados
-  const k = Keyboard.intent(), t = Touch.intent();
-  return { mx: clamp(k.mx + t.mx, -1, 1), my: clamp(k.my + t.my, -1, 1), turn: clamp(k.turn + t.turn, -1, 1), fire: k.fire || t.fire, lob: k.lob || t.lob };
-} };
 
 // ===== BOTS: IA = otro controlador que produce intenciones =====
 // Elige objetivo (visible, cerca, tocado), apunta por delante de hacia dónde se mueve, esquiva balas y parábolas,
@@ -606,6 +542,89 @@ const Sim = {
     if (k >= 1 || (p.z < CFG.wallH && hitsWall(p.x, p.y, 2))) { p.gone = true; Weapons.explode(s, p.x, p.y, p.owner); }
   },
 };
+
+const PALETTE = ['#2f7de1', '#d94040', '#3fae4f', '#e0b020', '#9b59d0', '#ef7f2a', '#2bb5b5', '#e85a9c'];
+// Jugadores + bots. Todos los navegadores calculan la misma lista a partir de la sala (humanos + número de bots)
+// En modo equipos cada plaza (key) va al equipo que se le haya elegido, o por turnos; el color pasa a ser el del equipo
+const lineup = (humans, nBots, { mode, nTeams = 2, teams = {} } = {}) => {
+  const free = PALETTE.filter(c => !humans.some(p => p.color === c));
+  const list = [...humans.map(p => ({ ...p, key: String(p.id ?? 'me') })), ...Array.from({ length: nBots }, (_, i) =>
+    ({ bot: true, key: 'b' + i, name: BOT_NAMES[i % BOT_NAMES.length], color: free[i % free.length] || PALETTE[i % PALETTE.length] }))];
+  if (mode !== 'teams') return list;
+  return list.map((p, i) => { const t = teams[p.key], side = t >= 0 && t < nTeams ? t : i % nTeams; return { ...p, side, color: TEAMS[side].color }; });
+};
+// Red: el servidor manda solo lo que cambia (≈3 veces menos datos); lo fijo (nombre, color, equipo…) cada navegador ya lo tiene
+const DYN = ['x', 'y', 'aim', 'hull', 'hp', 'dead', 'cd', 'stun', 'windup', 'pitch', 'lastLob', 'deadAt'];
+const pack = (s, round) => ({ n: round, t: s.t, ph: s.phase, tm: s.timer, w: s.winner, wins: s.wins, k: s.tanks.map(t => DYN.map(f => +t[f] || 0)), sh: s.shots, fx: s.fx });
+const unpack = (m, base) => ({ ...base, t: m.t, phase: m.ph, timer: m.tm, winner: m.w, wins: m.wins, shots: m.sh, fx: m.fx,
+  tanks: base.tanks.map((b, i) => { const t = { ...b }; DYN.forEach((f, j) => { t[f] = m.k[i][j]; }); t.lastLob = !!t.lastLob; return t; }) });
+// ===== SHARED END =====
+
+// ===== INPUT: los controladores producen "intenciones" (teclado ahora, bot/red después) =====
+const Keyboard = (() => {
+  const down = new Set(), taps = new Set();   // taps: toques muy cortos que no deben perderse
+  const GAME_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyO', 'KeyP', 'KeyL', 'Space', 'Tab'];
+  addEventListener('keydown', e => { if (GAME_KEYS.includes(e.code) && !['BUTTON', 'INPUT'].includes(document.activeElement.tagName)) e.preventDefault(); down.add(e.code); taps.add(e.code); });
+  addEventListener('keyup', e => down.delete(e.code));
+  addEventListener('blur', () => down.clear());
+  const k = c => down.has(c) ? 1 : 0;
+  const tap = c => { const t = down.has(c) || taps.has(c); taps.delete(c); return t; };
+  return { board: () => down.has('Tab'), intent: () => ({ mx: k('KeyD') - k('KeyA'), my: k('KeyS') - k('KeyW'), turn: k('KeyP') - k('KeyO'),
+                            fire: tap('Space'), lob: tap('KeyL') }) };
+})();
+
+// ===== TOUCH: controles para móvil (joystick a la izquierda, arrastrar a la derecha para girar, 2 botones) =====
+const Touch = (() => {
+  const on = matchMedia('(pointer: coarse)').matches;
+  if (!on) return { on, intent: emptyIntent, board: () => false };
+  document.body.classList.add('touch');
+  // Pantalla completa (oculta la barra de la URL): el navegador solo deja pedirla tras un toque del jugador
+  const full = () => { const d = document.documentElement, f = d.requestFullscreen || d.webkitRequestFullscreen;
+    if (!f || document.fullscreenElement || document.webkitFullscreenElement) return;
+    Promise.resolve(f.call(d, { navigationUI: 'hide' })).then(() => screen.orientation?.lock?.('landscape')).catch(() => {}); };
+  const arm = () => addEventListener('pointerup', full, { once: true });   // el navegador solo la concede tras un toque
+  arm();
+  const isFull = () => document.fullscreenElement || document.webkitFullscreenElement;
+  for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { if (!isFull()) arm(); });   // al salir (p. ej. cambiar a WhatsApp), el siguiente toque la recupera
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !isFull()) arm(); });
+  const fsBtn = document.getElementById('fsBtn');
+  if (!document.documentElement.requestFullscreen && !document.documentElement.webkitRequestFullscreen) fsBtn.hidden = true;   // iPhone: no lo permite
+  fsBtn.addEventListener('pointerdown', e => e.stopPropagation());
+  fsBtn.addEventListener('click', e => { e.stopPropagation(); full(); });
+  const $ = id => document.getElementById(id), layer = $('touch'), base = $('stick'), knob = $('knob'), R = 50;
+  let move = null, aim = null, mx = 0, my = 0, turn = 0;
+  const taps = new Set(), dz = v => Math.abs(v) < 0.25 ? 0 : v;
+  layer.addEventListener('pointerdown', e => {
+    const b = e.target.closest('[data-btn]');
+    if (b) { taps.add(b.dataset.btn); b.classList.add('on'); return; }
+    if (e.clientX < innerWidth / 2 && !move) {   // joystick flotante: aparece donde pones el dedo
+      move = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      base.style.left = e.clientX + 'px'; base.style.top = e.clientY + 'px'; base.classList.add('on');
+    } else if (!aim) aim = { id: e.pointerId, x: e.clientX };
+  });
+  layer.addEventListener('pointermove', e => {
+    if (move && e.pointerId === move.id) {
+      let dx = e.clientX - move.x, dy = e.clientY - move.y; const d = Math.hypot(dx, dy);
+      if (d > R) { dx *= R / d; dy *= R / d; }
+      mx = dx / R; my = dy / R; knob.style.transform = `translate(${dx}px,${dy}px)`;
+    } else if (aim && e.pointerId === aim.id) turn = clamp((e.clientX - aim.x) / 60, -1, 1);
+  });
+  const end = e => {
+    if (move && e.pointerId === move.id) { move = null; mx = my = 0; knob.style.transform = ''; base.classList.remove('on'); base.style.left = base.style.top = ''; }
+    if (aim && e.pointerId === aim.id) { aim = null; turn = 0; }
+    document.querySelectorAll('[data-btn].on').forEach(b => b.classList.remove('on'));
+  };
+  layer.addEventListener('pointerup', end); layer.addEventListener('pointercancel', end);
+  let board = false;
+  $('tabBtn').addEventListener('pointerdown', e => { e.stopPropagation(); board = true; });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) $('tabBtn').addEventListener(ev, () => { board = false; });
+  return { on, board: () => board, intent() { const f = taps.has('fire'), l = taps.has('lob'); taps.clear();
+    return { mx: dz(mx), my: dz(my), turn: Math.abs(turn) < 0.15 ? 0 : turn, fire: f, lob: l }; } };
+})();
+const Input = { intent() {   // teclado + táctil combinados
+  const k = Keyboard.intent(), t = Touch.intent();
+  return { mx: clamp(k.mx + t.mx, -1, 1), my: clamp(k.my + t.my, -1, 1), turn: clamp(k.turn + t.turn, -1, 1), fire: k.fire || t.fire, lob: k.lob || t.lob };
+} };
 
 // ===== RENDER 3D (Three.js): solo lee el estado, nunca lo cambia =====
 // Mundo: x del sim -> x 3D, y del sim -> z 3D, altura -> y 3D. Centro de la arena en el origen.
@@ -901,18 +920,8 @@ const Render = (() => {
   };
 })();
 
-const PALETTE = ['#2f7de1', '#d94040', '#3fae4f', '#e0b020', '#9b59d0', '#ef7f2a', '#2bb5b5', '#e85a9c'];
 const bus = { l: {}, on(ev, f) { (this.l[ev] = this.l[ev] || []).push(f); }, emit(ev, d) { (this.l[ev] || []).forEach(f => f(d)); } };
 const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
-// Jugadores + bots. Todos los navegadores calculan la misma lista a partir de la sala (humanos + número de bots)
-// En modo equipos cada plaza (key) va al equipo que se le haya elegido, o por turnos; el color pasa a ser el del equipo
-const lineup = (humans, nBots, { mode, nTeams = 2, teams = {} } = {}) => {
-  const free = PALETTE.filter(c => !humans.some(p => p.color === c));
-  const list = [...humans.map(p => ({ ...p, key: String(p.id ?? 'me') })), ...Array.from({ length: nBots }, (_, i) =>
-    ({ bot: true, key: 'b' + i, name: BOT_NAMES[i % BOT_NAMES.length], color: free[i % free.length] || PALETTE[i % PALETTE.length] }))];
-  if (mode !== 'teams') return list;
-  return list.map((p, i) => { const t = teams[p.key], side = t >= 0 && t < nTeams ? t : i % nTeams; return { ...p, side, color: TEAMS[side].color }; });
-};
 
 // ===== PROFILE: pantalla "Mi Tanque" (nombre y color, se guardan en el navegador) =====
 const Profile = (() => {
@@ -1048,7 +1057,7 @@ const DemoNet = (() => {
   let room = null, timer = null;
   const stop = () => { clearInterval(timer); clearTimeout(timer); };
   return {
-    MAX: 8, mode: 'demo', connect: () => Promise.resolve(), sendInput() {}, sendState() {},
+    MAX: 8, mode: 'demo', connect: () => Promise.resolve(), sendInput() {},
     listRooms: () => Promise.resolve(rooms.map(r => ({ ...r, players: [...r.players] }))),
     createRoom(name, map, me, level = 5) {
       room = { id: 'mine', name, map, level, bots: 0, players: [{ ...me, host: true, you: true }] }; rooms.push(room); emit('room', room);
@@ -1078,7 +1087,6 @@ const WsNet = url => {
     else if (m.t === 'room') bus.emit('room', mark(m.room));
     else if (m.t === 'start') bus.emit('start', mark(m.room));
     else if (m.t === 'lobby') bus.emit('lobby', mark(m.room));
-    else if (m.t === 'input') bus.emit('input', m);
     else if (m.t === 'state') bus.emit('state', m.s);
     else if (m.t === 'left') bus.emit('left', m.id);
     else if (m.t === 'closed') bus.emit('closed', 'El anfitrión ha cerrado la partida.');
@@ -1104,12 +1112,11 @@ const WsNet = url => {
     rematch: () => tx({ t: 'rematch' }),
     toLobby: () => tx({ t: 'lobby' }),
     sendInput: i => tx({ t: 'input', i }),
-    sendState: s => tx({ t: 'state', s }),
   };
 };
 // Dirección del servidor. Vacía = el mismo sitio desde el que se abre el juego (así funciona en Render).
 // Para jugar online abriendo el HTML en local, pon aquí la URL, p. ej. 'wss://tanques.onrender.com'.
-const GAME_VERSION = '12';   // súbelo cuando cambie el protocolo: no se mezclan versiones en una partida
+const GAME_VERSION = '13';   // súbelo cuando cambie el protocolo: no se mezclan versiones en una partida
 const SERVER_URL = 'wss://tanques-server-wbpm.onrender.com';
 // abierto desde la web del servidor (Render): usa ese mismo servidor; abierto como archivo o en Claude: SERVER_URL
 const WS_URL = /^https?:$/.test(location.protocol) && !/claude|anthropic|usercontent/.test(location.hostname) ? location.origin.replace(/^http/, 'ws') : SERVER_URL;
@@ -1148,7 +1155,7 @@ const Online = (() => {
   bus.on('room', r => { if (['online', 'join', 'setup'].includes(Menu.current())) { status(''); show(r); } });
   bus.on('lobby', r => { onLobby(); show(r); });   // el anfitrión vuelve a los ajustes al acabar: todos con él
   const hostMark = ps => ps.map((p, i) => i ? p : { ...p, name: '🖥️ ' + p.name });   // icono de PC: así se sabe quién es el anfitrión durante la partida
-  bus.on('start', r => onStart({ map: r.map, level: r.level ?? 5, roster: lineup(hostMark(r.players), r.bots || 0, r), localId: r.players.findIndex(p => p.you), online: Net.mode === 'online' }));
+  bus.on('start', r => onStart({ map: r.map, level: r.level ?? 5, roster: lineup(hostMark(r.players), r.bots || 0, r), round: r.round || 0, localId: r.players.findIndex(p => p.you), online: Net.mode === 'online' }));
   bus.on('error', msg => { if (Menu.current() !== 'online') Menu.go('online'); status(msg, true); });
   bus.on('closed', msg => { if (Menu.inLobby()) { Menu.go('online'); status(msg, true); } });
   return { onStart(f) { onStart = f; }, onLobby(f) { onLobby = f; }, status };
@@ -1160,26 +1167,20 @@ const Game = (() => {
   // Cliente online: predicción del tanque propio + interpolación del resto (menos lag)
   let mine = null, ghosts = null, pressed = {}, snaps = [], sessionWins = {};   // mine: mi tanque predicho (pose + arma); ghosts: mis balas, al instante
   const POSE = ['x', 'y', 'aim', 'hull'], pose = t => Object.fromEntries(POSE.map(k => [k, t[k]]));
-  // Controladores por id de tanque: teclado para el jugador, IA para el resto (fase 3: jugadores remotos).
-  // mode: local (contra IA) | host (simula y envía el estado) | client (envía teclas y pinta el estado recibido)
-  function start({ map, level, roster: r, localId: lid = 0, online = false }, wins = {}) {   // roster: jugadores y bots, en orden de tanque
-    loadMap(map, level, r); roster = r; localId = lid; remote = {};
+  // Controladores por id de tanque: teclado para el jugador, IA para el resto.
+  // mode: local (contra IA, la partida corre aquí) | host / client (online: la partida corre en el servidor; host = el que creó la sala)
+  let round = 0, lastReal = 0;   // round: número de partida en la sala (ignora fotos viejas); lastReal: última bala mía ya emparejada
+  function start({ map, level, roster: r, localId: lid = 0, online = false, round: n = 0 }, wins = {}) {   // roster: jugadores y bots, en orden de tanque
+    loadMap(map, level, r); roster = r; localId = lid; round = n; lastReal = 0;
     mode = online ? (lid === 0 ? 'host' : 'client') : 'local';
     state = State.create(r.length - 1, 'countdown', r, wins);
-    controllers = Object.fromEntries(state.tanks.map(t => [t.id, t.id === localId ? Input.intent
-      : mode === 'host' && !r[t.id].bot ? remoteIntent(t.id) : Bot()]));
+    controllers = Object.fromEntries(state.tanks.map(t => [t.id, t.id === localId ? Input.intent : Bot()]));
     document.body.dataset.role = mode;
     mine = { ...state.tanks[localId] }; ghosts = { shots: [], fx: [], score: {}, nextId: 1e6, phase: 'play', tanks: [] }; pressed = {}; snaps = [];
     base = state; clock = null; jitter = 0.02;
   }
-  const remoteIntent = id => () => {   // disparo pendiente de un jugador remoto: se guarda hasta que su tanque pueda disparar
-    const q = remote[id], t = state.tanks[id]; if (!q) return emptyIntent();
-    if (state.t - q.at > 0.4) q.fire = q.lob = false;
-    const I = { ...emptyIntent(), fire: !!q.fire, lob: !!q.lob };
-    if (!t.cd && !t.stun && !t.windup) q.fire = q.lob = false;
-    return I;
-  };
-  function clientStep(dt) {   // el cliente mueve y dispara su tanque al momento; el anfitrión decide los impactos
+  const net = () => mode !== 'local';
+  function clientStep(dt) {   // online: mi tanque se mueve y dispara al momento; el servidor decide los impactos
     const I = Input.intent(), t = state.tanks[localId];
     ghosts.tanks = state.tanks.map(o => ({ ...o })); ghosts.fx = [];   // copias: las balas fantasma no tocan el estado real
     if (state.phase === 'play' && t && !t.dead) {
@@ -1189,23 +1190,29 @@ const Game = (() => {
         if (!mine.cd && (I.fire || I.lob)) { pressed.fire = pressed.fire || I.fire; pressed.lob = pressed.lob || I.lob; Sim.trigger(ghosts, mine, I); }
       }
     }
-    for (const p of ghosts.shots) (p.kind === 'shot' ? Sim.shot : Sim.lob)(ghosts, p, dt);
+    const now = performance.now() / 1000;
+    for (const p of ghosts.shots) { p.born = p.born || now; (p.kind === 'shot' ? Sim.shot : Sim.lob)(ghosts, p, dt); if (p.real == null && now - p.born > 0.8) p.gone = true; }   // sin bala real a tiempo: el servidor no la disparó
     ghosts.shots = ghosts.shots.filter(p => !p.gone);
     if (tick % 2 === 0 || pressed.fire || pressed.lob) { Net.sendInput({ fire: !!pressed.fire, lob: !!pressed.lob, p: pose(mine) }); pressed = {}; }   // 30 Hz; el disparo, al instante
   }
-  // Red: el anfitrión manda solo lo que cambia (≈3 veces menos datos); lo fijo (nombre, color, equipo…) cada cliente ya lo tiene
-  const DYN = ['x', 'y', 'aim', 'hull', 'hp', 'dead', 'cd', 'stun', 'windup', 'pitch', 'lastLob', 'deadAt'];
-  const pack = s => ({ t: s.t, ph: s.phase, tm: s.timer, w: s.winner, wins: s.wins, k: s.tanks.map(t => DYN.map(f => +t[f] || 0)), sh: s.shots, fx: s.fx });
-  const unpack = (m, base) => ({ ...base, t: m.t, phase: m.ph, timer: m.tm, winner: m.w, wins: m.wins, shots: m.sh, fx: m.fx,
-    tanks: base.tanks.map((b, i) => { const t = { ...b }; DYN.forEach((f, j) => { t[f] = m.k[i][j]; }); t.lastLob = !!t.lastLob; return t; }) });
+  function matchGhosts(s) {   // cada bala fantasma (mía, pintada al instante) se empareja con su bala real; si la real choca, la fantasma desaparece
+    const real = s.shots.filter(p => p.owner === localId), ids = new Set(real.map(p => p.id));
+    for (const g of ghosts.shots) {
+      if (g.real != null) { if (!ids.has(g.real)) g.gone = true; continue; }
+      const r = real.find(p => p.kind === g.kind && p.id > lastReal);
+      if (r) { g.real = r.id; lastReal = r.id; }
+    }
+    ghosts.shots = ghosts.shots.filter(p => !p.gone);
+  }
   // Cliente: guarda las últimas fotos con la hora del anfitrión y pinta a los demás un poco en el pasado, siempre entre dos fotos.
   // El margen se adapta a lo irregular que llegue la red (jitter): así no hay tirones aunque las fotos lleguen a destiempo.
   let base = null, clock = null, jitter = 0.02;
   function onSnapshot(m) {
     const s = unpack(m, base), off = performance.now() / 1000 - s.t;
-    if (clock === null || off < clock) clock = off; else clock += (off - clock) * 0.01;   // reloj del anfitrión (el paquete más rápido manda)
+    if (clock === null || off < clock) clock = off; else clock += (off - clock) * 0.01;   // reloj del servidor (el paquete más rápido manda)
     jitter += (Math.min(0.5, off - clock) - jitter) * 0.05;
     state = s; snaps.push(s); if (snaps.length > 30) snaps.shift();
+    matchGhosts(s);
   }
   function view() {
     let v = state;
@@ -1220,21 +1227,11 @@ const Game = (() => {
     }
     const own = ['cd', 'stun', 'windup', 'pitch', 'lastLob'].reduce((o, k) => (o[k] = mine[k], o), pose(mine));
     v = { ...v, tanks: v.tanks.map(t => t.id === localId ? { ...t, ...own } : t),   // mi tanque y mis balas: siempre la versión local
-          shots: v.shots.filter(p => p.owner !== localId).concat(ghosts.shots) };
+          shots: v.shots.filter(p => p.owner !== localId || !ghosts.shots.some(g => g.real === p.id)).concat(ghosts.shots) };
     return v;
   }
-  bus.on('input', m => {   // el anfitrión acepta la posición que manda cada jugador y ejecuta sus disparos
-    const i = roster.findIndex(p => p.id === m.id), t = state.tanks[i];
-    if (mode !== 'host' || i <= 0 || !t) return;
-    const q = remote[i] || (remote[i] = {});
-    if (m.i.fire || m.i.lob) Object.assign(q, { fire: !!m.i.fire, lob: !!m.i.lob, at: state.t });
-    const p = m.i.p;
-    if (p && !t.dead && state.phase === 'play' && POSE.every(k => Number.isFinite(p[k])) && !hitsWall(p.x, p.y, CFG.tank.r - 2) && inArena(p.x, p.y, CFG.tank.r - 2))
-      Object.assign(t, { x: p.x, y: p.y, aim: p.aim, hull: p.hull });
-  });
-  bus.on('left', id => { const i = roster.findIndex(p => p.id === id); if (i > 0) delete remote[i]; });
-  bus.on('state', m => { if (mode === 'client' && base && m && m.k && m.k.length === base.tanks.length) onSnapshot(m); });
-  bus.on('closed', () => { if (mode === 'client') { menu(); Online.status('El anfitrión ha cerrado la partida.', true); } });
+  bus.on('state', m => { if (net() && base && m && m.n === round && m.k && m.k.length === base.tanks.length) onSnapshot(m); });
+  bus.on('closed', () => { if (net()) { menu(); Online.status('El anfitrión ha cerrado la partida.', true); } });
   function preview({ bots, map, level }) { const t = state ? state.t : 0; loadMap(map, level, bots + 1); state = State.create(bots, 'menu'); state.t = t; controllers = {}; }   // fondo del menú
   let lastOpts;
   function begin(o) {   // las wins se mantienen en rematch y al cambiar ajustes; se ponen a 0 al salir al menú
@@ -1266,17 +1263,16 @@ const Game = (() => {
     if (paused && mode === 'local') acc = 0;
     while (acc >= CFG.STEP) {
       acc -= CFG.STEP; tick++;
-      if (mode === 'client') { clientStep(CFG.STEP); continue; }
+      if (net()) { clientStep(CFG.STEP); continue; }
       const intents = {};
       for (const id in controllers) intents[id] = controllers[id](state, +id);
       Sim.step(state, intents, CFG.STEP);
-      if (mode === 'host' && tick % 2 === 0) Net.sendState(pack(state));                                  // 30 Hz
     }
-    Render(mode === 'client' ? view() : state, localId);
+    Render(net() ? view() : state, localId);
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
-  return { get state() { return state; }, start, menu };
+  return { get state() { return state; }, get view() { return net() ? view() : state; }, start, menu };
 })();
 </script>
 </body>

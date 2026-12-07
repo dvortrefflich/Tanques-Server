@@ -1,10 +1,15 @@
-// Servidor de Tanques: sirve el juego (index.html) y gestiona salas por WebSocket.
-// No ejecuta la partida: el navegador del anfitrión la simula y el servidor solo reenvía mensajes.
-const http = require('http'), fs = require('fs'), path = require('path');
+// Servidor de Tanques: sirve el juego (index.html), gestiona salas por WebSocket y CORRE LA PARTIDA.
+// La lógica del juego (mapas, tanques, balas, bots) se lee del propio index.html, entre SHARED START y SHARED END:
+// así el navegador y el servidor usan exactamente el mismo código. Cada sala la corre en su propio "mundo" (vm).
+const http = require('http'), fs = require('fs'), path = require('path'), vm = require('vm');
 const { WebSocketServer } = require('ws');
 
 const PORT = process.env.PORT || 3000, MAX_PLAYERS = 8, MAPS = ['S', 'M', 'L', 'XL'];
 const page = () => fs.readFileSync(path.join(__dirname, 'index.html'));
+const html = page().toString('utf8');
+const shared = html.slice(html.indexOf('// ===== SHARED START'), html.indexOf('// ===== SHARED END'));
+const GAME = new vm.Script(`'use strict';\n${shared}\n;({ CFG, loadMap, State, Sim, Bot, lineup, emptyIntent, pack, hitsWall, inArena })`, { filename: 'shared.js' });
+const STEP = 1 / 60;
 
 const server = http.createServer((req, res) => {
   if (req.url === '/health') return res.end('ok');
@@ -19,7 +24,7 @@ const clean = (s, n) => String(s || '').replace(/[<>]/g, '').trim().slice(0, n);
 const COLOR = /^#[0-9a-f]{6}$/i;
 const level = v => Math.max(0, Math.min(5, Math.round(+v))) || (+v === 0 ? 0 : 5);
 const fitBots = r => { r.bots = Math.max(0, Math.min(MAX_PLAYERS - r.players.length, Math.round(+r.bots) || 0)); };   // los humanos tienen prioridad sobre los bots
-const publicRoom = r => ({ id: r.id, name: r.name, map: r.map, level: r.level, bots: r.bots, mode: r.mode, nTeams: r.nTeams, teams: r.teams, started: r.started, v: r.v,
+const publicRoom = r => ({ round: r.round, id: r.id, name: r.name, map: r.map, level: r.level, bots: r.bots, mode: r.mode, nTeams: r.nTeams, teams: r.teams, started: r.started, v: r.v,
   players: r.players.map((p, i) => ({ id: p.id, name: p.name, color: p.color, host: i === 0 })) });
 const lobbyList = () => [...rooms.values()].filter(r => !r.started).map(publicRoom);
 const broadcastRoom = r => r.players.forEach(p => send(p.ws, { t: 'room', room: publicRoom(r) }));
@@ -30,9 +35,10 @@ function leave(ws) {
   const wasHost = r.players[0] && r.players[0].ws === ws;
   r.players = r.players.filter(p => p.ws !== ws);
   if (wasHost || !r.players.length) {   // si se va el anfitrión, la sala se cierra
+    stopGame(r);
     r.players.forEach(p => { p.ws.room = null; send(p.ws, { t: 'closed' }); });
     rooms.delete(r.id);
-  } else if (r.started) send(r.players[0].ws, { t: 'left', id: ws.id });
+  } else if (r.started) { if (r.game) delete r.game.remote[ws.id]; }   // su tanque se queda quieto
   else broadcastRoom(r);
 }
 
@@ -48,7 +54,7 @@ wss.on('connection', ws => {
       case 'ping': return send(ws, { t: 'pong', c: m.c });   // para medir el ping
       case 'create': {
         leave(ws);
-        const room = { id: String(nextId++), name: clean(m.name, 24) || 'Partida', map: MAPS.includes(m.map) ? m.map : 'S', v: clean(m.v, 10), level: level(m.level), bots: 0, mode: 'ffa', nTeams: 2, teams: {}, started: false, players: [] };
+        const room = { round: 0, wins: {}, id: String(nextId++), name: clean(m.name, 24) || 'Partida', map: MAPS.includes(m.map) ? m.map : 'S', v: clean(m.v, 10), level: level(m.level), bots: 0, mode: 'ffa', nTeams: 2, teams: {}, started: false, players: [] };
         rooms.set(room.id, room);
         return joinRoom(room);
       }
@@ -71,19 +77,16 @@ wss.on('connection', ws => {
       case 'start':
         if (!isHost || r.players.length + r.bots < 2) return;
         r.started = true;
-        return r.players.forEach(p => send(p.ws, { t: 'start', room: publicRoom(r) }));
+        return startGame(r);
       case 'lobby':   // el anfitrión vuelve con todos a la pantalla de ajustes
         if (!isHost || !r.started) return;
-        r.started = false;
+        r.started = false; stopGame(r);
         return r.players.forEach(p => send(p.ws, { t: 'lobby', room: publicRoom(r) }));
       case 'rematch':   // el anfitrión vuelve a empezar con los mismos jugadores
         if (!isHost || !r.started) return;
-        return r.players.forEach(p => send(p.ws, { t: 'start', room: publicRoom(r) }));
-      case 'input':   // jugador -> anfitrión
-        if (r && r.started && !isHost) send(r.players[0].ws, { t: 'input', id: ws.id, i: m.i });
-        return;
-      case 'state':   // anfitrión -> resto de jugadores
-        if (isHost) { const msg = JSON.stringify({ t: 'state', s: m.s }); r.players.slice(1).forEach(p => p.ws.readyState === 1 && p.ws.send(msg)); }
+        return startGame(r);
+      case 'input':   // jugador -> servidor: su posición (la predice su navegador) y sus disparos
+        if (r && r.game && m.i && typeof m.i === 'object') onInput(r.game, ws.id, m.i);
         return;
     }
     function joinRoom(room) {
@@ -95,6 +98,57 @@ wss.on('connection', ws => {
   });
   ws.on('close', () => leave(ws));
 });
+
+// ===== PARTIDA EN EL SERVIDOR =====
+// Cada sala tiene su mundo (vm) con su mapa, su estado y sus bots. 60 pasos por segundo; manda la foto 30 veces por segundo.
+function startGame(r) {
+  stopGame(r);
+  r.round++;
+  const room = publicRoom(r), G = GAME.runInNewContext({});
+  const roster = G.lineup(room.players, r.bots || 0, room);
+  G.loadMap(r.map, r.level, roster);
+  const state = G.State.create(roster.length - 1, 'countdown', roster, r.wins);
+  const byWs = {}; roster.forEach((p, i) => { if (!p.bot) byWs[p.id] = i; });
+  const game = r.game = { G, state, roster, byWs, remote: {}, tick: 0, acc: 0, last: process.hrtime.bigint(),
+    controllers: roster.map((p, i) => p.bot ? G.Bot() : remoteIntent(i)) };
+  function remoteIntent(i) {   // disparo pendiente de un jugador: se guarda (hasta 0,4 s) hasta que su tanque pueda disparar
+    return () => {
+      const q = game.remote[roster[i].id], t = game.state.tanks[i];
+      if (!q) return G.emptyIntent();
+      if (game.state.t - q.at > 0.4) q.fire = q.lob = false;
+      const I = { ...G.emptyIntent(), fire: !!q.fire, lob: !!q.lob };
+      if (!t.cd && !t.stun && !t.windup) q.fire = q.lob = false;
+      return I;
+    };
+  }
+  r.players.forEach(p => send(p.ws, { t: 'start', room: publicRoom(r) }));
+  game.timer = setInterval(() => tickGame(r), 8);
+}
+function stopGame(r) { if (r.game) { clearInterval(r.game.timer); r.game = null; } }
+function tickGame(r) {
+  const g = r.game, now = process.hrtime.bigint();
+  g.acc += Math.min(0.25, Number(now - g.last) / 1e9); g.last = now;
+  let send30 = false;
+  while (g.acc >= STEP) {
+    g.acc -= STEP; g.tick++;
+    const intents = {};
+    g.controllers.forEach((c, id) => { intents[id] = c(g.state, id); });
+    g.G.Sim.step(g.state, intents, STEP);
+    if (g.tick % 2 === 0) send30 = true;
+  }
+  if (!send30) return;
+  r.wins = g.state.wins;
+  const msg = JSON.stringify({ t: 'state', s: g.G.pack(g.state, r.round) }, (k, v) => typeof v === 'number' ? Math.round(v * 100) / 100 : v);
+  r.players.forEach(p => p.ws.readyState === 1 && p.ws.send(msg));
+}
+function onInput(g, wsId, i) {
+  const idx = g.byWs[wsId], t = g.state.tanks[idx], { G } = g;
+  if (idx == null || !t) return;
+  if (i.fire || i.lob) g.remote[wsId] = { fire: !!i.fire, lob: !!i.lob, at: g.state.t };
+  const p = i.p, r = G.CFG.tank.r - 2;   // el servidor acepta la posición que manda cada jugador si es válida
+  if (p && !t.dead && g.state.phase === 'play' && ['x', 'y', 'aim', 'hull'].every(k => Number.isFinite(p[k])) && !G.hitsWall(p.x, p.y, r) && G.inArena(p.x, p.y, r))
+    Object.assign(t, { x: p.x, y: p.y, aim: p.aim, hull: p.hull });
+}
 
 setInterval(() => wss.clients.forEach(ws => { if (!ws.alive) return ws.terminate(); ws.alive = false; ws.ping(); }), 30000);
 server.listen(PORT, () => console.log(`Tanques escuchando en el puerto ${PORT}`));
