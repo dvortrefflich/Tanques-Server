@@ -25,7 +25,7 @@
   #fsBtn{position:absolute;top:10px;right:68px;width:46px;height:46px;border-radius:12px;border:0;background:#0b1a2a99;color:#fff;font-size:24px}
   :fullscreen #fsBtn{display:none}
   #exitBtn{display:none;position:absolute;top:10px;right:12px;height:46px;padding:0 16px;border-radius:12px;border:0;background:#0b1a2a99;color:#fff;font:800 16px system-ui;cursor:pointer}
-  body.ingame #exitBtn{display:block}body.touch #exitBtn{right:124px}:fullscreen body.touch #exitBtn{right:68px}
+  body.ingame #exitBtn{display:block}body.demo #exitBtn,body.demo #hud,body.demo #ping{display:none!important}body.touch #exitBtn{right:124px}:fullscreen body.touch #exitBtn{right:68px}
   #pause{position:absolute;inset:0;display:grid;place-items:center;background:#0b1a2a99;backdrop-filter:blur(2px)}#pause[hidden]{display:none}
   .pbox{display:flex;flex-direction:column;gap:12px;padding:20px 28px;border-radius:18px;background:#0b1a2ae6;box-shadow:0 8px 30px #0008;min-width:240px}
   .audio{display:flex;flex-direction:column;gap:8px}.audrow{display:flex;align-items:center;gap:10px;color:#fff;font:600 15px system-ui}
@@ -275,9 +275,15 @@ function loadMap(key, level = 5, who = 4) {   // cambia el mapa activo (CFG.W/H 
   const m = MAPS[key];
   CFG.W = CFG.H = 2 * m.r; CFG.R = m.r;
   const groups = level ? Math.max(1, Math.round(m.groups * level / 5)) : 0, spots = spawnSpots(who);
-  const walls = genWalls(m.r, groups, spots);
+  const walls = genWalls(m.r, groups, spots); walls.forEach(w => (w[4] = wallKind(w)));   // w[4]: tipo (el barril choca como círculo)
   Object.assign(MAP, { key, level, spots, walls, grid: wallGrid(walls), id: `${key}${level}-${spots.map(p => Math.round(p.x) + ',' + Math.round(p.y)).join(';')}`});
 }
+// tipo de obstáculo (igual en servidor y navegadores: depende de su sitio): los cuadrados son a veces cajas o barriles
+function wallKind([x, y, w, h]) {
+  if (w !== h) return 'stone'; let v = Math.imul(Math.round(x) + 1, 0x9E3779B1) ^ Math.imul(Math.round(y) + 7, 0x85EBCA77); v = Math.imul(v ^ v >>> 15, 0x2C1B3C6D); v = Math.imul(v ^ v >>> 12, 0x297A2D39); v = ((v ^ v >>> 15) >>> 0) / 4294967296;
+  return v < 0.12 ? 'crate' : v < 0.47 ? 'barrel' : 'stone';
+}
+const BARREL_R = 0.44;   // radio del barril / lado de su casilla (el dibujo mide 0,88 de ancho)
 const WALL_CELL = 64;
 function wallGrid(walls) {   // cada muro apuntado en las casillas que toca
   const g = new Map();
@@ -312,7 +318,8 @@ loadMap('S');
 // ===== UTIL =====
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dist2 = (ax, ay, bx, by) => (ax - bx) ** 2 + (ay - by) ** 2;
-const circleRect = (x, y, r, [rx, ry, rw, rh]) => dist2(x, y, clamp(x, rx, rx + rw), clamp(y, ry, ry + rh)) < r * r;
+const circleRect = (x, y, r, [rx, ry, rw, rh, k]) => k === 'barrel' ? dist2(x, y, rx + rw / 2, ry + rh / 2) < (r + rw * BARREL_R) ** 2
+  : dist2(x, y, clamp(x, rx, rx + rw), clamp(y, ry, ry + rh)) < r * r;
 const hitsWall = (x, y, r) => {   // solo mira los muros de las casillas cercanas (rejilla de MAP.grid)
   const g = MAP.grid, G = WALL_CELL;
   for (let i = Math.floor((x - r) / G); i <= Math.floor((x + r) / G); i++) for (let j = Math.floor((y - r) / G); j <= Math.floor((y + r) / G); j++) {
@@ -339,7 +346,7 @@ const clearLine = (ax, ay, bx, by, r) => { // ¿línea libre de muros?
 const TEAMS = [{ name: 'Rojo', en: 'Red', color: '#d94040' }, { name: 'Azul', en: 'Blue', color: '#2f7de1' }, { name: 'Verde', en: 'Green', color: '#3fae4f' }, { name: 'Amarillo', en: 'Yellow', color: '#e0b020' }];
 const foe = (a, b) => a.id !== b.id && (a.side == null || a.side !== b.side);
 const hurts = (s, o, t) => !o || foe(o, t) || (!!s.ff && o.id !== t.id);   // ¿le hace daño? (s.ff: fuego amigo en equipos)
-const BOT_NAMES = ['Cobre', 'Trueno', 'Bruma', 'Orión', 'Pimienta', 'Chispa', 'Bombón'];
+const BOT_NAMES = ['Cobre', 'Trueno', 'Bruma', 'Orión', 'Pimienta', 'Chispa', 'Bombón', 'Tormenta'];
 const myName = () => { try { return JSON.parse(localStorage.getItem('tanques.me')).name || 'Tú'; } catch { return 'Tú'; } };
 const State = {
   create(bots = 3, phase = 'countdown', roster = [], wins = {}) {   // roster: [{name, color}] opcional por id
@@ -361,14 +368,24 @@ const emptyIntent = () => ({ mx: 0, my: 0, turn: 0, fire: false, lob: false });
 // ===== BOTS: IA = otro controlador que produce intenciones =====
 // Elige objetivo (visible, cerca, tocado), apunta por delante de hacia dónde se mueve, esquiva balas y parábolas,
 // mantiene la distancia, rodea obstáculos y no dispara si tiene un compañero en la línea de tiro.
-const Bot = () => {
-  const mem = { err: 0, strafe: Math.random() < 0.5 ? 1 : -1, switchAt: 0, detourUntil: 0, backUntil: 0, lx: 0, ly: 0, stuck: 0, seen: {}, react: {}, target: null, retargetAt: 0 };
+// Personalidades (una al azar para cada bot en cada partida):
+//  cazador: se acerca mucho y dispara sin pensarlo; francotirador: guarda distancia, apunta fino, usa mucho la parábola;
+//  astuto: busca el flanco (rodea hasta tener línea), esquiva más y remata a los tocados.
+// Anti-tablas: si pasan segundos sin que nadie reciba daño, todos se vuelven más agresivos y van a buscar al rival.
+const PERSONAS = {
+  cazador:       { want: 140, dodge: 0.6, react: 0.15, err: 0.06, trigger: 0.4, lobAll: 0.6, flank: 0.3, hurt: 70 },
+  francotirador: { want: 270, dodge: 0.55, react: 0.2, err: 0.04, trigger: 0.12, lobAll: 1, flank: 0.2, hurt: 30 },
+  astuto:        { want: 185, dodge: 0.65, react: 0.15, err: 0.07, trigger: 0.18, lobAll: 0.8, flank: 1, hurt: 110 },
+};
+const Bot = (persona = Object.keys(PERSONAS)[Math.random() * 3 | 0]) => {
+  const P = PERSONAS[persona];
+  const mem = { calm: 0, hpSum: -1, err: 0, strafe: Math.random() < 0.5 ? 1 : -1, switchAt: 0, detourUntil: 0, backUntil: 0, lx: 0, ly: 0, stuck: 0, seen: {}, react: {}, target: null, retargetAt: 0 };
   const toIntent = (I, me, dx, dy) => {   // dirección del mundo -> teclas relativas a la torreta
     const len = Math.hypot(dx, dy); if (len < 1e-3) return;
     const c = Math.cos(me.aim), n = Math.sin(me.aim), f = (dx * c + dy * n) / len, sd = (-dx * n + dy * c) / len;
     I.my = Math.abs(f) > 0.3 ? -Math.sign(f) : 0; I.mx = Math.abs(sd) > 0.3 ? Math.sign(sd) : 0;
   };
-  const DODGE = 0.45, REACT = 0.25;   // no es perfecto: solo ve venir algunas balas, y tarda en reaccionar
+  const DODGE = P.dodge, REACT = P.react;   // no es perfecto: solo ve venir algunas balas, y tarda en reaccionar
   function threat(s, me) {   // ¿viene algo hacia mí? devuelve hacia dónde apartarse
     if (Object.keys(mem.react).length > 60) mem.react = {};
     for (const p of s.shots) {
@@ -393,12 +410,15 @@ const Bot = () => {
     if (me.dead || s.phase !== 'play') return I;
     const foes = s.tanks.filter(t => foe(me, t) && !t.dead);
     if (!foes.length) return I;
+    const hpSum = s.tanks.reduce((a, t) => a + Math.max(0, t.hp), 0);          // anti-tablas: tiempo sin daño en la partida
+    if (hpSum !== mem.hpSum) { mem.hpSum = hpSum; mem.calm = 0; } else mem.calm += CFG.STEP;
+    const rage = clamp((mem.calm - 6) / 8, 0, 1);                               // 0 tranquilo … 1 a por todas (a los 14 s sin daño)
     for (const t of foes) {   // velocidad suavizada de cada rival, para apuntar por delante
       const o = mem.seen[t.id], vx = o ? (t.x - o.x) / CFG.STEP : 0, vy = o ? (t.y - o.y) / CFG.STEP : 0;
       mem.seen[t.id] = { x: t.x, y: t.y, vx: o ? o.vx * 0.85 + vx * 0.15 : 0, vy: o ? o.vy * 0.85 + vy * 0.15 : 0 };
     }
     if (s.t > mem.retargetAt || !mem.target || s.tanks[mem.target].dead || !foe(me, s.tanks[mem.target])) {   // objetivo: visible, cerca y tocado
-      const score = t => Math.hypot(t.x - me.x, t.y - me.y) - (clearLine(me.x, me.y, t.x, t.y, CFG.shot.r) ? 150 : 0) - (CFG.tank.hp - t.hp) * 50;
+      const score = t => Math.hypot(t.x - me.x, t.y - me.y) - (clearLine(me.x, me.y, t.x, t.y, CFG.shot.r) ? 150 : 0) - (CFG.tank.hp - t.hp) * P.hurt;
       mem.target = foes.reduce((a, b) => score(a) <= score(b) ? a : b).id; mem.retargetAt = s.t + 0.6 + Math.random() * 0.4;
     }
     const T = s.tanks[mem.target], v = mem.seen[T.id], d = Math.hypot(T.x - me.x, T.y - me.y);
@@ -407,14 +427,16 @@ const Bot = () => {
     const px = T.x + v.vx * lead, py = T.y + v.vy * lead, pd = Math.hypot(px - me.x, py - me.y);
     const diff = angDiff(Math.atan2(py - me.y, px - me.x) + mem.err, me.aim);
     I.turn = Math.abs(diff) > 0.03 ? Math.sign(diff) * Math.min(1, Math.abs(diff) * 6) : 0;
-    if (s.t > mem.switchAt) { mem.strafe *= -1; mem.switchAt = s.t + 1 + Math.random() * 1.5; mem.err = (Math.random() - 0.5) * 0.1; }
+    if (s.t > mem.switchAt) { mem.strafe *= -1; mem.switchAt = s.t + 1 + Math.random() * 1.5; mem.err = (Math.random() - 0.5) * P.err; }
     // movimiento: esquivar > marcha atrás si está encajado > mantener distancia + moverse de lado
-    const ux = (T.x - me.x) / (d || 1), uy = (T.y - me.y) / (d || 1), want = los ? 190 : CFG.lob.range;
+    const ux = (T.x - me.x) / (d || 1), uy = (T.y - me.y) / (d || 1);
+    const want = los ? P.want * (1 - 0.55 * rage) : (rage > 0.5 ? 60 : CFG.lob.range);   // sin línea y con tablas: ir a por él
     const dodge = threat(s, me);
     if (dodge) toIntent(I, me, ...dodge);
     else if (s.t < mem.backUntil) toIntent(I, me, -ux, -uy);
     else {
-      const k = d > want + 25 ? 1 : d < want - 25 ? -1 : 0, side = los || s.t < mem.detourUntil ? mem.strafe : 0;
+      const k = d > want + 25 ? 1 : d < want - 25 ? -1 : 0;
+      const side = los || s.t < mem.detourUntil || (Math.random() < P.flank * 0.02 && (mem.detourUntil = s.t + 1.5)) ? mem.strafe : 0;   // el astuto rodea para buscar línea
       toIntent(I, me, ux * k - uy * side, uy * k + ux * side);
     }
     const busy = me.stun > 0 || me.windup > 0;
@@ -425,12 +447,12 @@ const Bot = () => {
       }
     } else mem.stuck = 0;
     mem.lx = me.x; mem.ly = me.y;
-    if (Math.abs(diff) < 0.07 && me.cd === 0 && !dodge && Math.random() < 0.08) {
+    if (Math.abs(diff) < 0.07 && me.cd === 0 && !dodge && Math.random() < P.trigger + rage * 0.2) {
       const ally = s.tanks.some(a => a !== me && !a.dead && !foe(me, a) && dist2(a.x, a.y, me.x, me.y) < d * d &&
         Math.abs((a.x - me.x) * Math.sin(me.aim) - (a.y - me.y) * Math.cos(me.aim)) < CFG.tank.r + CFG.shot.r &&
         (a.x - me.x) * Math.cos(me.aim) + (a.y - me.y) * Math.sin(me.aim) > 0);   // compañero en medio: no dispara
       if (los && !ally) I.fire = true;
-      else if (!los && Math.abs(pd - CFG.lob.range) < CFG.lob.splash * 0.8) I.lob = true;
+      else if (!los && Math.abs(pd - CFG.lob.range) < CFG.lob.splash * P.lobAll) I.lob = true;
     }
     return I;
   };
@@ -488,6 +510,7 @@ const Sim = {
         if (w) for (const t of s.tanks) if (t === w || (w.side != null && t.side === w.side)) s.wins[t.key ?? t.id] = (s.wins[t.key ?? t.id] || 0) + 1;   // ranking de la serie
       }
     }
+    else if (s.phase === 'over') for (const t of s.tanks) if (!t.dead) { Sim.timers(s, t, dt); Sim.cruise(s, t, dt); }   // vuelta de honor de los ganadores
     for (const p of s.shots) (p.kind === 'shot' ? Sim.shot : Sim.lob)(s, p, dt);
     Sim.collideShots(s);
     s.shots = s.shots.filter(p => !p.gone);
@@ -512,6 +535,22 @@ const Sim = {
     if (t.cd > 0) return;
     if (I.fire) { t.lastLob = false; Weapons.fireShot(s, t); }
     else if (I.lob) { t.lastLob = true; t.windup = CFG.lob.windup; }
+  },
+  cruise(s, t, dt) {   // al ganar: el tanque pasea solo trazando curvas suaves y esquivando obstáculos, borde y otros tanques
+    const r = CFG.tank.r, v = CFG.tank.speed * dt;
+    t.aim += angDiff(t.hull, t.aim) * Math.min(1, dt * 1.5);                    // la torreta mira al frente, con algo de retraso
+    const open = (a, d) => { const x = t.x + Math.cos(a) * d, y = t.y + Math.sin(a) * d;
+      return inArena(x, y, r + 4) && !hitsWall(x, y, r + 2) && !s.tanks.some(o => o !== t && !o.dead && dist2(x, y, o.x, o.y) < (2 * r + 6) ** 2); };
+    t.wander = clamp((t.wander || 0) + (Math.sin(s.t * 0.9 + t.id * 2.3) * 0.5 + Math.sin(s.t * 0.37 + t.id) * 0.5) * dt * 0.6, -0.6, 0.6);   // curvas suaves
+    let turn = t.wander;
+    if (!open(t.hull, 45)) {                                                    // algo delante: gira hacia el lado más libre
+      let best = 0; for (const d of [0.4, 0.8, 1.2, 1.6, 2.2, 3]) { if (open(t.hull - d, 45)) { best = -d; break; } if (open(t.hull + d, 45)) { best = d; break; } }
+      turn = clamp(best * 2, -2.2, 2.2); t.wander = Math.sign(best) * 0.3;
+    }
+    if (t.escape) { t.hull += t.escape * 2.2 * dt; if (open(t.hull, 45)) t.escape = 0; return; }   // atascado: gira en el sitio hasta ver camino libre
+    const x0 = t.x, y0 = t.y;
+    if (open(t.hull, r * 0.5)) { t.hull += turn * dt; Sim.move(s, t, 'x', Math.cos(t.hull) * v * 0.85, r); Sim.move(s, t, 'y', Math.sin(t.hull) * v * 0.85, r); }
+    if (t.x === x0 && t.y === y0) t.escape = turn < 0 ? -1 : 1;
   },
   drive(s, t, I, dt) {   // solo movimiento y torreta (el cliente online lo usa para predecir su propio tanque)
     const len = Math.hypot(I.mx, I.my) || 1, v = CFG.tank.speed * dt, r = CFG.tank.r;
@@ -585,6 +624,8 @@ const Keyboard = (() => {
 })();
 
 // ===== TOUCH: controles para móvil (joystick a la izquierda, arrastrar a la derecha para girar, 2 botones) =====
+// Modo demo: en la pantalla START, tras 4 s sin tocar nada, juegan 8 bots en 2 equipos y tú miras
+const Attract = { on: false };
 const Touch = (() => {
   const on = matchMedia('(pointer: coarse)').matches;
   if (!on) return { on, intent: emptyIntent, board: () => false };
@@ -653,94 +694,396 @@ const Render = (() => {
   }
   view.prepend(renderer.domElement);
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#8fc7e8'); scene.fog = new THREE.Fog('#8fc7e8', 1400, 2600);
-  const camera = new THREE.PerspectiveCamera(45, CFG.W / CFG.H, 10, 4000);
+  scene.fog = new THREE.Fog('#d9eef8', 150, 5800);                         // neblina suave: apenas en la arena, más en las montañas
+  // sombras de nubes: textura de manchas suaves (repetible) que se desliza por el suelo; se aplica a todo Lambert
+  const cloudU = { t: { value: 0 }, map: { value: null } };
+  {
+    const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
+    g.fillStyle = '#000'; g.fillRect(0, 0, 256, 256); let sd = 7; const r = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 4; i++) {
+      const cx = r() * 256, cy = r() * 256, n = 6 + (r() * 4 | 0);
+      for (let k = 0; k < n; k++) {
+        const x = cx + (r() - 0.5) * 80, y = cy + (r() - 0.5) * 50, rad = 34 + r() * 30;
+        for (const ox of [-256, 0, 256]) for (const oy of [-256, 0, 256]) {
+          const gr = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, rad);
+          gr.addColorStop(0, 'rgba(255,255,255,0.3)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+          g.fillStyle = gr; g.beginPath(); g.arc(x + ox, y + oy, rad, 0, 7); g.fill();
+        }
+      }
+    }
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; cloudU.map.value = t;
+  }
+  THREE.MeshLambertMaterial.prototype.onBeforeCompile = sh => {
+    sh.uniforms.uCloudT = cloudU.t; sh.uniforms.uCloudMap = cloudU.map;
+    sh.vertexShader = 'varying vec3 vCW;\n' + sh.vertexShader.replace('#include <project_vertex>',
+      '#include <project_vertex>\nvec4 cw = vec4(transformed, 1.0);\n#ifdef USE_INSTANCING\ncw = instanceMatrix * cw;\n#endif\nvCW = (modelMatrix * cw).xyz;');
+    sh.fragmentShader = 'varying vec3 vCW; uniform float uCloudT; uniform sampler2D uCloudMap;\n' + sh.fragmentShader.replace('#include <aomap_fragment>',
+      'float cs = smoothstep(0.2, 0.7, texture2D(uCloudMap, vCW.xz / 1000.0 + vec2(uCloudT * 0.0035, uCloudT * 0.002)).r);\nreflectedLight.directDiffuse *= 1.0 - 0.5 * cs; reflectedLight.indirectDiffuse *= 1.0 - 0.05 * cs;\n#include <aomap_fragment>');
+  };
+  const camera = new THREE.PerspectiveCamera(45, CFG.W / CFG.H, 10, 6000);
   const CAM = { back: 150, up: 105, ahead: 120, lookUp: 15, smooth: 8 };   // cámara en 3ª persona
   const camLook = new THREE.Vector3(), V = new THREE.Vector3(), V2 = new THREE.Vector3();   // V, V2: vectores reutilizables
   const P = (x, y) => [x - CFG.W / 2, y - CFG.H / 2];         // sim -> plano 3D
   const mat = c => new THREE.MeshLambertMaterial({ color: c });
   const box = (w, h, d, c) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(c)); m.castShadow = m.receiveShadow = true; return m; };
+  const canvasTex = (w, h, draw, rep) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+    const t = new THREE.CanvasTexture(c); if (rep) { t.wrapS = t.wrapT = THREE.RepeatWrapping; } t.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy()); return t; };
+  const rnd = (() => { let s = 7; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();   // aleatorio fijo: el decorado es siempre igual
+  const facet = g => { if (g.index) g = g.toNonIndexed(); g.computeVertexNormals(); return g; };   // caras planas (aspecto low poly)
+  function roundedBox(r = 0.1, seg = 4) {   // caja de 1x1x1 con las aristas redondeadas
+    const g = new THREE.BoxGeometry(1, 1, 1, seg, seg, seg), p = g.attributes.position, v = new THREE.Vector3(), c = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i); c.set(clamp(v.x, -0.5 + r, 0.5 - r), clamp(v.y, -0.5 + r, 0.5 - r), clamp(v.z, -0.5 + r, 0.5 - r));
+      v.sub(c); if (v.lengthSq() > 0) v.setLength(r); v.add(c); p.setXYZ(i, v.x, v.y, v.z);
+    }
+    g.computeVertexNormals(); return g;
+  }
 
-  // Luces
-  scene.add(new THREE.HemisphereLight('#ffffff', '#8a7a55', 0.65));
-  const sun = new THREE.DirectionalLight('#fff3dd', 0.85);
+  // Cielo: degradado azul (cúpula enorme) + nubes de algodón
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(5500, 32, 16), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { top: { value: new THREE.Color('#2f86dd') }, mid: { value: new THREE.Color('#7cc0ef') }, low: { value: new THREE.Color('#d6eef9') } },
+    vertexShader: 'varying float h; void main(){ h = normalize(position).y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'uniform vec3 top, mid, low; varying float h; void main(){ vec3 c = h < 0.12 ? mix(low, mid, smoothstep(-0.05, 0.12, h)) : mix(mid, top, smoothstep(0.12, 0.6, h)); gl_FragColor = vec4(c, 1.0); }' }));
+  scene.add(sky);
+  const cloudTex = canvasTex(256, 128, (x, w, h) => {   // nube: bolas blancas con la base un poco azulada
+    for (const [cx, cy, r] of [[70, 80, 38], [115, 60, 50], [165, 72, 42], [200, 88, 28], [40, 95, 24], [130, 92, 40]]) {
+      const g = x.createRadialGradient(cx, cy - r * 0.3, r * 0.2, cx, cy, r); g.addColorStop(0, '#ffffff'); g.addColorStop(0.75, '#f4f9ff'); g.addColorStop(1, 'rgba(225,238,250,0)');
+      x.fillStyle = g; x.beginPath(); x.arc(cx, cy, r, 0, 7); x.fill();
+    }
+  });
+  for (let i = 0; i < 16; i++) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: cloudTex, fog: false, depthWrite: false })), a = i / 16 * Math.PI * 2 + rnd() * 0.3, d = 3600 + rnd() * 1200, k = 500 + rnd() * 600;
+    s.position.set(Math.cos(a) * d, 500 + rnd() * 900, Math.sin(a) * d); s.scale.set(k * 2, k, 1); scene.add(s);
+  }
+
+  // Luces: sol cálido de tarde y cielo azul
+  const hemi = new THREE.HemisphereLight('#d8ecff', '#c9a46a', 0.7); scene.add(hemi);
+  const sun = new THREE.DirectionalLight('#fff0d2', 0.9);
   sun.position.set(-300, 700, 300); sun.castShadow = true;
   Object.assign(sun.shadow.camera, { near: 10, far: 2000 });
   sun.shadow.mapSize.set(MAX_PR > 1.5 ? 2048 : 1024, MAX_PR > 1.5 ? 2048 : 1024); scene.add(sun);
 
-  // Suelo, borde y muros (desde MAP)
-  const outer = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), mat('#6e9b4f'));
-  outer.rotation.x = -Math.PI / 2; outer.position.y = -1; scene.add(outer);
+  // Campo de hierba alrededor (con manchas) y montañas azuladas al fondo
+  const grassTex = canvasTex(256, 256, (x, w, h) => {
+    x.fillStyle = '#6aa94a'; x.fillRect(0, 0, w, h);
+    for (let i = 0; i < 260; i++) { x.fillStyle = ['#609d42', '#78b555', '#5a9640', '#82bd5c'][i % 4]; x.globalAlpha = 0.5; x.beginPath(); x.arc(rnd() * w, rnd() * h, 4 + rnd() * 14, 0, 7); x.fill(); }
+    x.globalAlpha = 1;
+  }, true);
+  grassTex.repeat.set(40, 40);
+  const outer = new THREE.Mesh(new THREE.PlaneGeometry(12000, 12000), new THREE.MeshLambertMaterial({ map: grassTex }));
+  outer.rotation.x = -Math.PI / 2; outer.position.y = -1; outer.receiveShadow = true; scene.add(outer);
+  {   // montañas lejanas: conos de pocas caras, azules por la distancia, alguna con nieve
+    const N = 34, geo = facet(new THREE.ConeGeometry(1, 1, 6)), far = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: '#7d9cc9' }), N);
+    const snow = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: '#eef4fb' }), N), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), T = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
+    for (let i = 0; i < N; i++) {
+      const a = i / N * Math.PI * 2 + rnd() * 0.12, d = 4300 + rnd() * 600, h = 500 + rnd() * 700, r = 500 + rnd() * 400;
+      Q.setFromAxisAngle(Y, rnd() * 3); far.setMatrixAt(i, M.compose(T.set(Math.cos(a) * d, h / 2 - 20, Math.sin(a) * d), Q, S.set(r, h, r)));
+      snow.setMatrixAt(i, M.compose(T.set(Math.cos(a) * d, h - h * 0.14 - 18, Math.sin(a) * d), Q, S.set(r * 0.29, h * 0.29, r * 0.29)));
+    }
+    scene.add(far, snow);
+  }
   let level = null, levelKey = null;
+  function decor(R) {   // decorado que depende del tamaño del mapa: colinas con pinos, rocas, hierba y el faro
+    const g = new THREE.Group(), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), T = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
+    const inst = (geo, material, list, shadow) => { const m = new THREE.InstancedMesh(geo, material, list.length);
+      list.forEach(([x, y, z, sx, sy, sz, rot], i) => m.setMatrixAt(i, M.compose(T.set(x, y, z), Q.setFromAxisAngle(Y, rot || 0), S.set(sx, sy, sz)))); m.castShadow = !!shadow; m.receiveShadow = true; g.add(m); return m; };
+    const ring = (a, d) => [Math.cos(a) * d, Math.sin(a) * d];
+    // colinas verdes redondas
+    const hills = []; for (let i = 0; i < 22; i++) { const a = i / 22 * Math.PI * 2 + rnd() * 0.2, [x, z] = ring(a, R + 1500 + rnd() * 1100), r = 220 + rnd() * 260; hills.push([x, -r * 0.62, z, r * 1.6, r, r * 1.6]); }
+    inst(new THREE.SphereGeometry(1, 20, 12), new THREE.MeshLambertMaterial({ color: '#6fb24e' }), hills);
+    // pinos: en grupos por el campo y sobre las colinas
+    const trees = [];
+    for (let i = 0; i < 150; i++) { const a = rnd() * Math.PI * 2, d = R + 160 + Math.pow(rnd(), 0.6) * 2000, [x, z] = ring(a, d), s = 0.8 + rnd() * 0.7; trees.push([x, 0, z, s, s, s, rnd() * 3]); }
+    const trunk = [], low = [], high = [];
+    for (const [x, , z, s, , , r] of trees) { trunk.push([x, 12 * s, z, 5 * s, 24 * s, 5 * s, r]); low.push([x, 52 * s, z, 30 * s, 60 * s, 30 * s, r]); high.push([x, 90 * s, z, 21 * s, 46 * s, 21 * s, r]); }
+    inst(new THREE.CylinderGeometry(1, 1, 1, 6), mat('#7a5534'), trunk);
+    inst(facet(new THREE.ConeGeometry(1, 1, 7)), new THREE.MeshLambertMaterial({ color: '#2f8a45' }), low);
+    inst(facet(new THREE.ConeGeometry(1, 1, 7)), new THREE.MeshLambertMaterial({ color: '#3aa052' }), high);
+    // rocas grises fuera de la arena y piedrecitas dentro
+    const rocks = []; for (let i = 0; i < 40; i++) { const [x, z] = ring(rnd() * 7, R + 40 + rnd() * 500), s = 10 + rnd() * 26; rocks.push([x, s * 0.25, z, s * 1.3, s * 0.8, s, rnd() * 3]); }
+    for (let i = 0; i < 35; i++) { const [x, z] = ring(rnd() * 7, Math.sqrt(rnd()) * (R - 20)), s = 2 + rnd() * 2.5; if (!hitsWall(x + R, z + R, s + 4)) rocks.push([x, s * 0.2, z, s * 1.4, s * 0.7, s, rnd() * 3]); }
+    inst(facet(new THREE.DodecahedronGeometry(1, 0)), new THREE.MeshLambertMaterial({ color: '#8b9097' }), rocks);
+    // matas de hierba: junto al muro (por fuera) y al pie de los bloques
+    const tufts = []; const tuft = (x, z, s) => { for (let k = 0; k < 3; k++) tufts.push([x + (rnd() - 0.5) * 6 * s, 5 * s, z + (rnd() - 0.5) * 6 * s, 2.2 * s, 10 * s, 2.2 * s, rnd() * 3]); };
+    for (let i = 0; i < 90; i++) { const [x, z] = ring(rnd() * 7, R + 22 + rnd() * 160); tuft(x, z, 1 + rnd()); }
+    for (const [wx, wy, ww, wh] of MAP.walls) if (rnd() < 0.6) { const [px, pz] = P(wx + (rnd() < 0.5 ? -2 : ww + 2), wy + rnd() * wh); tuft(px, pz, 0.8); }
+    inst(facet(new THREE.ConeGeometry(1, 1, 4)), new THREE.MeshLambertMaterial({ color: '#5fae3e' }), tufts);
+    // faro sobre una colina
+    const [lx, lz] = ring(-0.9, R + 1500), lh = canvasTex(64, 256, (x, w, h) => { for (let i = 0; i < 6; i++) { x.fillStyle = i % 2 ? '#ffffff' : '#d94040'; x.fillRect(0, i * h / 6, w, h / 6); } });
+    const tower = new THREE.Mesh(new THREE.CylinderGeometry(26, 36, 190, 16), new THREE.MeshLambertMaterial({ map: lh })); tower.position.set(lx, 95, lz);
+    const cab = new THREE.Mesh(new THREE.CylinderGeometry(24, 24, 30, 12), mat('#f6e7a8')); cab.position.set(lx, 205, lz);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(32, 34, 12), mat('#c43a3a')); roof.position.set(lx, 237, lz);
+    const base = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), new THREE.MeshLambertMaterial({ color: '#6fb24e' })); base.scale.set(260, 60, 260); base.position.set(lx, -10, lz);
+    g.add(tower, cab, roof, base);
+    return g;
+  }
+  function sandTex(R) {   // arena: zonas de distinto tono, manchas y marcas de orugas
+    const px = 1024, k = px / (2 * R);
+    return canvasTex(px, px, (x, w, h) => {
+      x.fillStyle = '#c99652'; x.fillRect(0, 0, w, h);
+      for (let i = 0; i < 16; i++) {   // zonas grandes y suaves: unas más oscuras, otras más rojizas o más claras
+        const cx = rnd() * w, cy = rnd() * h, r = (0.15 + rnd() * 0.3) * w, c = ['168,118,62', '190,128,70', '216,170,104', '150,108,60'][i % 4];
+        const gr = x.createRadialGradient(cx, cy, 0, cx, cy, r); gr.addColorStop(0, `rgba(${c},0.32)`); gr.addColorStop(0.6, `rgba(${c},0.14)`); gr.addColorStop(1, `rgba(${c},0)`);
+        x.fillStyle = gr; x.fillRect(0, 0, w, h);
+      }
+      for (let i = 0; i < 500; i++) { x.globalAlpha = 0.22; x.fillStyle = rnd() < 0.5 ? '#d6a35c' : '#b98545'; x.beginPath(); x.arc(rnd() * w, rnd() * h, 6 + rnd() * 30, 0, 7); x.fill(); }
+      x.globalAlpha = 0.35; x.strokeStyle = '#9c7136'; x.lineWidth = 7 * k;   // huellas de orugas: arcos dobles con marcas
+      // rastros de tanque: un "tanque fantasma" avanza girando poco a poco y esquiva obstáculos y borde (nunca pasa por debajo)
+      const kk = (w / 2) / (R + 2), C = v => w / 2 + (v - R) * kk;             // sim -> píxel de la textura
+      const free = (px, py) => inArena(px, py, 16) && !hitsWall(px, py, 15);
+      const trail = () => {
+        let px = 0, py = 0, tries = 0;
+        do { const a = rnd() * 7, d = Math.sqrt(rnd()) * (R - 30); px = R + Math.cos(a) * d; py = R + Math.sin(a) * d; } while (!free(px, py) && ++tries < 30);
+        if (tries >= 30) return;
+        let dir = rnd() * 7, turn = 0; const pts = [[px, py, dir]], steps = 25 + (rnd() * 70 | 0);
+        for (let n = 0; n < steps; n++) {
+          turn = clamp(turn + (rnd() - 0.5) * 0.05, -0.04, 0.04);
+          const look = d => free(px + Math.cos(dir + d) * 34, py + Math.sin(dir + d) * 34);
+          if (!look(0)) { const l = look(-0.5), r = look(0.5); if (l || r) turn = (l && (!r || rnd() < 0.5) ? -1 : 1) * 0.12; else break; }
+          dir += turn; const nx = px + Math.cos(dir) * 6, ny = py + Math.sin(dir) * 6;
+          if (!free(nx, ny)) break; px = nx; py = ny; pts.push([px, py, dir]);
+        }
+        if (pts.length < 6) return;
+        x.globalAlpha = 0.14 + rnd() * 0.24; x.lineWidth = 7 * kk; x.setLineDash([5 * kk, 4 * kk]);
+        for (const sd of [-1, 1]) { x.beginPath(); pts.forEach(([a, b, d], n) => { const ox = -Math.sin(d) * 9 * sd, oy = Math.cos(d) * 9 * sd; n ? x.lineTo(C(a + ox), C(b + oy)) : x.moveTo(C(a + ox), C(b + oy)); }); x.stroke(); }
+      };
+      const nTrails = Math.round(14 + R / 20);
+      for (let i = 0; i < nTrails; i++) trail();
+      x.setLineDash([]);
+      x.lineWidth = 2 * kk; x.strokeStyle = '#7f5a2a';   // marcas de frenazo y derrapes cortos (solo en sitios libres)
+      for (let i = 0; i < 10; i++) { const a = rnd() * 7, d = rnd() * (R - 40), sx = R + Math.cos(a) * d, sy = R + Math.sin(a) * d, dir = rnd() * 7;
+        if (!free(sx, sy) || !free(sx + Math.cos(dir) * 26, sy + Math.sin(dir) * 26)) continue;
+        const px = C(sx), py = C(sy);
+        x.globalAlpha = 0.25; for (let j = -3; j <= 3; j++) { x.beginPath(); x.moveTo(px + j * 2.5 * kk * Math.cos(dir + 1.57), py + j * 2.5 * kk * Math.sin(dir + 1.57)); x.lineTo(px + j * 2.5 * kk * Math.cos(dir + 1.57) + Math.cos(dir) * 26 * kk, py + j * 2.5 * kk * Math.sin(dir + 1.57) + Math.sin(dir) * 26 * kk); x.stroke(); } }
+      x.globalAlpha = 1;
+    });
+  }
+  const stoneTex = canvasTex(128, 128, (x, w, h) => {   // piedra marrón con borde oscuro (da sensación de bisel)
+    x.fillStyle = '#8f6a48'; x.fillRect(0, 0, w, h);
+    for (let i = 0; i < 90; i++) { x.globalAlpha = 0.25; x.fillStyle = rnd() < 0.5 ? '#a07a55' : '#7c5a3c'; x.fillRect(rnd() * w, rnd() * h, 3 + rnd() * 14, 2 + rnd() * 6); }
+    x.globalAlpha = 0.5; x.strokeStyle = '#5f4430'; x.lineWidth = 2; x.beginPath(); x.moveTo(20, 30); x.lineTo(42, 48); x.lineTo(38, 70); x.moveTo(90, 18); x.lineTo(100, 40); x.stroke();
+    x.globalAlpha = 1;
+  });
+  const crateTex = canvasTex(128, 128, (x, w, h) => {   // caja de madera: tablas, marco y aspa
+    x.fillStyle = '#c0884a'; x.fillRect(0, 0, w, h);
+    x.strokeStyle = '#9a6732'; x.lineWidth = 2; for (let y = 0; y < h; y += 21) { x.beginPath(); x.moveTo(0, y); x.lineTo(w, y); x.stroke(); }
+    for (let i = 0; i < 60; i++) { x.globalAlpha = 0.2; x.fillStyle = '#8a5a2b'; x.fillRect(rnd() * w, rnd() * h, 6 + rnd() * 20, 1); } x.globalAlpha = 1;
+    x.fillStyle = '#a8713a'; x.fillRect(0, 0, w, 14); x.fillRect(0, h - 14, w, 14); x.fillRect(0, 0, 14, h); x.fillRect(w - 14, 0, 14, h);
+    x.strokeStyle = '#a8713a'; x.lineWidth = 13; x.beginPath(); x.moveTo(10, 10); x.lineTo(w - 10, h - 10); x.moveTo(w - 10, 10); x.lineTo(10, h - 10); x.stroke();
+    x.strokeStyle = '#6e4521'; x.lineWidth = 2; x.strokeRect(1, 1, w - 2, h - 2); x.strokeRect(14, 14, w - 28, h - 28);
+    x.fillStyle = '#5d3a1c'; for (const [a, b] of [[7, 7], [w - 7, 7], [7, h - 7], [w - 7, h - 7]]) { x.beginPath(); x.arc(a, b, 2.5, 0, 7); x.fill(); }
+  });
+  // barril: perfil (de abajo a arriba) girado; la V de la textura sigue la longitud real del perfil, así las bandas caen en su sitio
+  const BP = [[0, -0.5], [0.43, -0.5], [0.47, -0.48], [0.47, -0.44], [0.455, -0.41], [0.48, -0.3], [0.497, -0.15], [0.5, 0], [0.497, 0.15], [0.48, 0.3],
+    [0.455, 0.41], [0.47, 0.44], [0.47, 0.48], [0.43, 0.5], [0.4, 0.5], [0.39, 0.46], [0, 0.46]];
+  const bCum = [0]; for (let k = 1; k < BP.length; k++) bCum.push(bCum[k - 1] + Math.hypot(BP[k][0] - BP[k - 1][0], BP[k][1] - BP[k - 1][1]));
+  const bLen = bCum[bCum.length - 1];
+  const barrelGeo = new THREE.LatheGeometry(BP.map(([x, y]) => new THREE.Vector2(x, y)), 32);   // abombado, con aros y tapa hundida
+  { const uv = barrelGeo.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setY(k, bCum[k % BP.length] / bLen); }
+  const barrelTex = canvasTex(128, 256, (x, w, h) => {
+    for (let y = 0; y < h; y++) {
+      const d = (1 - (y + 0.5) / h) * bLen; let k = 1; while (k < BP.length - 1 && bCum[k] < d) k++;
+      const f = (d - bCum[k - 1]) / (bCum[k] - bCum[k - 1] || 1), px = BP[k - 1][0] + (BP[k][0] - BP[k - 1][0]) * f, py = BP[k - 1][1] + (BP[k][1] - BP[k - 1][1]) * f;
+      x.fillStyle = (px < 0.42 && Math.abs(py) > 0.45) ? '#7a2520'              // tapas
+        : Math.abs(py) > 0.4 ? '#9c2f28'                                        // rebordes
+        : Math.abs(Math.abs(py) - 0.2) < 0.03 ? '#d9d9d4' : '#d24c40';          // aros claros / cuerpo
+      x.fillRect(0, y, w, 1);
+    }
+    for (let i = 0; i < 90; i++) { x.globalAlpha = 0.12; x.fillStyle = rnd() < 0.6 ? '#5a1d18' : '#ffffff'; x.fillRect(rnd() * w, h * 0.3 + rnd() * h * 0.4, 2 + rnd() * 8, 1 + rnd() * 3); }
+    x.globalAlpha = 0.22; x.fillStyle = '#3a1410'; for (let i = 0; i < 8; i++) x.fillRect(rnd() * w, h * 0.3, 2, h * (0.04 + rnd() * 0.15));   // chorretones
+    x.globalAlpha = 1;
+  });
+  const hazardTex = canvasTex(64, 32, (x, w, h) => {   // rayas amarillas y negras
+    x.fillStyle = '#f2b81c'; x.fillRect(0, 0, w, h); x.fillStyle = '#2b2b2b';
+    for (let i = -2; i < 5; i++) { x.beginPath(); x.moveTo(i * 16, h); x.lineTo(i * 16 + 8, h); x.lineTo(i * 16 + 8 + h, 0); x.lineTo(i * 16 + h, 0); x.fill(); }
+  });
   function buildLevel() {   // se reconstruye al cambiar de mapa
     if (level) scene.remove(level);
     level = new THREE.Group(); levelKey = MAP.id; scene.add(level);
-    const ground = new THREE.Mesh(new THREE.CircleGeometry(CFG.R, 96), new THREE.MeshLambertMaterial({ map: checker(CFG.R * 2 / 25) }));   // casillas de 25 (un tanque mide 36)
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(CFG.R + 2, 96), new THREE.MeshLambertMaterial({ map: sandTex(CFG.R) }));
     ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; level.add(ground);
-    const rim = new THREE.Mesh(new THREE.CylinderGeometry(CFG.R + 14, CFG.R + 14, 16, 96, 1, true), new THREE.MeshLambertMaterial({ color: '#7d6c4e', side: THREE.DoubleSide }));
-    rim.position.y = 8; rim.receiveShadow = true; level.add(rim);
-    const inner = new THREE.Mesh(new THREE.CylinderGeometry(CFG.R, CFG.R, 16, 96, 1, true), new THREE.MeshLambertMaterial({ color: '#8a7756', side: THREE.BackSide }));
-    inner.position.y = 8; level.add(inner);   // cara que se ve desde dentro de la arena
-    const top = new THREE.Mesh(new THREE.RingGeometry(CFG.R, CFG.R + 14, 96), mat('#9c8a68'));
-    top.rotation.x = -Math.PI / 2; top.position.y = 16; level.add(top);
-    if (MAP.walls.length) {   // todos los muros en un único objeto (una llamada de dibujo)
-      const walls = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat('#8b6b4a'), MAP.walls.length), M = new THREE.Matrix4();
-      MAP.walls.forEach(([x, y, w, h], i) => { const [px, pz] = P(x + w / 2, y + h / 2); walls.setMatrixAt(i, M.makeScale(w, CFG.wallH, h).setPosition(px, CFG.wallH / 2, pz)); });
-      walls.castShadow = walls.receiveShadow = true; level.add(walls);
+    // muro del borde: bloques de hormigón; algunos con rayas de peligro
+    const n = Math.round(2 * Math.PI * (CFG.R + 9) / 46), geo = roundedBox(0.12, 3), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), T = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
+    const hz = [], gr = []; for (let i = 0; i < n; i++) ((i % 7 === 3 || i % 7 === 4) ? hz : gr).push(i);
+    for (const [list, m] of [[gr, new THREE.MeshLambertMaterial({ color: '#7b8086' })], [hz, new THREE.MeshLambertMaterial({ map: hazardTex })]]) {
+      const im = new THREE.InstancedMesh(geo, m, list.length);
+      list.forEach((i, j) => { const a = (i + 0.5) / n * Math.PI * 2; im.setMatrixAt(j, M.compose(T.set(Math.cos(a) * (CFG.R + 9), 11, Math.sin(a) * (CFG.R + 9)), Q.setFromAxisAngle(Y, -a + Math.PI / 2), S.set(2 * Math.PI * (CFG.R + 9) / n - 1.5, 22, 18))); });
+      im.castShadow = im.receiveShadow = true; level.add(im);
     }
+    // obstáculos: los cuadrados son a veces cajas de madera o barriles (igual en todos los navegadores: depende de su sitio)
+    const groups = { stone: [], crate: [], barrel: [] }; MAP.walls.forEach(w => groups[w[4] || 'stone'].push(w));
+    const looks = { stone: [roundedBox(0.1, 3), new THREE.MeshLambertMaterial({ map: stoneTex }), 1],
+      crate: [new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ map: crateTex }), 1.15],
+      barrel: [barrelGeo, new THREE.MeshLambertMaterial({ map: barrelTex }), 1.1] };
+    for (const k in groups) if (groups[k].length) {
+      const [geo, m, hk] = looks[k], im = new THREE.InstancedMesh(geo, m, groups[k].length);
+      groups[k].forEach(([x, y, w, h], i) => { const [px, pz] = P(x + w / 2, y + h / 2), H = CFG.wallH * hk;
+        im.setMatrixAt(i, M.compose(T.set(px, H / 2, pz), Q.setFromAxisAngle(Y, k === 'barrel' ? hash01(Math.round(y), 3) * 6 : 0), S.set(k === 'barrel' ? w * BARREL_R * 2 : w, H, k === 'barrel' ? h * BARREL_R * 2 : h))); });
+      im.castShadow = im.receiveShadow = true; level.add(im);
+    }
+    level.add(decor(CFG.R));
     const half = CFG.W / 2 + 60;
     Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half }); sun.shadow.camera.updateProjectionMatrix();
-  }
-  let checkerTex = null;
-  function checker(rep) {   // cuadrícula muy suave sobre el color de la arena, solo como referencia del espacio
-    if (!checkerTex) {
-      const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
-      x.fillStyle = '#c4a86c'; x.fillRect(0, 0, 128, 128); x.fillStyle = '#b99d60'; x.fillRect(0, 0, 64, 64); x.fillRect(64, 64, 64, 64);
-      x.fillStyle = '#a3874f';   // líneas de rejilla entre casillas (1 px en cada borde: al repetirse forman 2 px)
-      for (const v of [0, 127]) { x.fillRect(v, 0, 1, 128); x.fillRect(0, v, 128, 1); }
-      x.fillRect(63, 0, 2, 128); x.fillRect(0, 63, 128, 2);
-      checkerTex = new THREE.CanvasTexture(c); checkerTex.wrapS = checkerTex.wrapT = THREE.RepeatWrapping;
-      checkerTex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-    }
-    const t = checkerTex.clone(); t.needsUpdate = true; t.repeat.set(rep / 2, rep / 2); return t;
   }
 
   // Tanques
   const COLORS = { p1: '#2f7de1', b1: '#d94040', b2: '#3fae4f', b3: '#e0b020', b4: '#9b59d0', b5: '#ef7f2a', b6: '#2bb5b5', b7: '#e85a9c' };
   const tankColor = t => t.color || COLORS[t.team] || '#d04545';
+  // Texturas del tanque: claras (se tiñen con el color del jugador) con paneles, remaches, desgaste y suciedad abajo
+  const hullTex = canvasTex(256, 256, (x, w, h) => {
+    x.fillStyle = '#f4f4f4'; x.fillRect(0, 0, w, h);
+    for (let i = 0; i < 400; i++) { x.globalAlpha = 0.06; x.fillStyle = rnd() < 0.5 ? '#000' : '#fff'; x.fillRect(rnd() * w, rnd() * h, 2 + rnd() * 10, 1 + rnd() * 3); }
+    x.globalAlpha = 0.35; x.strokeStyle = '#8c8c8c'; x.lineWidth = 2;   // líneas de paneles
+    for (const v of [0, 64, 150, 210]) { x.beginPath(); x.moveTo(v, 0); x.lineTo(v, h); x.stroke(); }
+    for (const v of [0, 96, 180]) { x.beginPath(); x.moveTo(0, v); x.lineTo(w, v); x.stroke(); }
+    x.globalAlpha = 0.5; x.fillStyle = '#7a7a7a';   // remaches
+    for (const v of [6, 58, 70, 144, 156, 204, 216, 250]) for (let y = 10; y < h; y += 22) { x.beginPath(); x.arc(v, y, 1.8, 0, 7); x.fill(); }
+    x.globalAlpha = 0.25; x.strokeStyle = '#ffffff'; x.lineWidth = 1;   // roces y arañazos claros
+    for (let i = 0; i < 30; i++) { const a = rnd() * w, b = rnd() * h; x.beginPath(); x.moveTo(a, b); x.lineTo(a + (rnd() - 0.5) * 18, b + (rnd() - 0.5) * 6); x.stroke(); }
+    x.globalAlpha = 1;
+  }, true);
+  hullTex.repeat.set(1 / 40, 1 / 40);
+  const boxTex = hullTex.clone(); boxTex.needsUpdate = true; boxTex.repeat.set(0.35, 0.2);    // cajas (UV 0..1 por cara)
+  const cylTex = hullTex.clone(); cylTex.needsUpdate = true; cylTex.repeat.set(2.2, 0.25);    // cilindros (UV 0..1 alrededor)
+  const mud = (x, w, h, y0, y1, n, a) => {   // salpicaduras de barro (más abajo, más barro)
+    for (let i = 0; i < n; i++) { const y = y0 + Math.pow(rnd(), 0.6) * (y1 - y0); x.globalAlpha = a * (0.4 + rnd() * 0.6); x.fillStyle = rnd() < 0.5 ? '#6b5132' : '#7d5f3a';
+      x.beginPath(); x.ellipse(rnd() * w, y, 1.5 + rnd() * 5, 1 + rnd() * 3, rnd() * 3, 0, 7); x.fill(); }
+    x.globalAlpha = 1;
+  };
+  const trackSide = canvasTex(256, 64, (x, w, h) => {   // costado de la oruga: eslabones, ruedas apenas marcadas tras la cadena y barro (todo sutil)
+    x.fillStyle = '#2a2a2a'; x.fillRect(0, 0, w, h);
+    x.fillStyle = '#1e1e1e'; for (let i = 0; i < w; i += 8) { x.fillRect(i, 0, 4, 9); x.fillRect(i, h - 9, 4, 9); }   // eslabones
+    x.fillStyle = '#272727'; x.fillRect(0, 12, w, h - 24);
+    for (let i = 0; i < 6; i++) { const cx = 22 + i * 42.4, cy = h / 2;   // ruedas de rodaje: solo un relieve tenue
+      x.strokeStyle = '#323232'; x.lineWidth = 2; x.beginPath(); x.arc(cx, cy, 13, 0, 7); x.stroke();
+      x.fillStyle = '#2f2f2f'; x.beginPath(); x.arc(cx, cy, 4, 0, 7); x.fill();
+      x.fillStyle = '#2c2c2c'; for (let k = 0; k < 5; k++) { const a = k / 5 * 6.283; x.beginPath(); x.arc(cx + Math.cos(a) * 8.5, cy + Math.sin(a) * 8.5, 1.3, 0, 7); x.fill(); } }
+    mud(x, w, h, h * 0.45, h, 100, 0.33);
+  });
+  const trackTop = canvasTex(64, 64, (x, w, h) => { x.fillStyle = '#262626'; x.fillRect(0, 0, w, h); x.fillStyle = '#313131'; for (let i = 0; i < h; i += 8) x.fillRect(0, i, w, 4); mud(x, w, h, 0, h, 14, 0.18); }, true);
+  trackTop.repeat.set(1, 5);
+  function trackGeo(L, H, W) {   // oruga: perfil trapecio (arriba más largo que abajo) con chaflanes en las aristas de delante y detrás
+    const ht = L / 2, hb = L * 0.38, c = 1.3, P = [[-hb, 0], [hb, 0], [ht, H], [-ht, H]], pts = [];
+    P.forEach((p, i) => { const a = P[(i + 3) % 4], b = P[(i + 1) % 4];
+      for (const q of [a, b]) { const dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy); pts.push(new THREE.Vector2(p[0] + dx / l * c, p[1] + dy / l * c)); } });
+    const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: W, bevelEnabled: false }); g.translate(0, -H / 2, -W / 2);
+    const pos = g.attributes.position, nor = g.attributes.normal, uv = g.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {   // UV 0..1: costados = textura de la cadena a lo largo; resto = cadena de arriba
+      if (Math.abs(nor.getZ(i)) > 0.9) uv.setXY(i, (pos.getX(i) + ht) / L, (pos.getY(i) + H / 2) / H);
+      else uv.setXY(i, (pos.getZ(i) + W / 2) / W, (pos.getX(i) + ht) / L);
+    }
+    return g;
+  }
+  function hullGeo(L, H, W) {   // perfil anguloso (frontal inclinado, trasera biselada) extruido a lo ancho
+    const s = new THREE.Shape(), l = L / 2;
+    s.moveTo(-l + 2, 0); s.lineTo(l - 2, 0); s.lineTo(l + 2, H * 0.45); s.lineTo(l - 7, H); s.lineTo(-l + 3, H); s.lineTo(-l - 1, H * 0.55); s.closePath();
+    const g = new THREE.ExtrudeGeometry(s, { depth: W, bevelEnabled: true, bevelThickness: 0.8, bevelSize: 0.8, bevelSegments: 1 });
+    g.translate(0, 0, -W / 2); return g;
+  }
+  const scorchTex = canvasTex(256, 256, (x, w, h) => {   // mancha de explosión: centro negro, borde irregular y rayos de hollín
+    const c = w / 2; x.filter = 'blur(4px)';
+    for (let i = 0; i < 26; i++) { const a = rnd() * 7, d = rnd() * w * 0.2, r = w * (0.08 + rnd() * 0.16), cx = c + Math.cos(a) * d, cy = c + Math.sin(a) * d;
+      const g = x.createRadialGradient(cx, cy, 0, cx, cy, r); g.addColorStop(0, 'rgba(25,18,12,0.7)'); g.addColorStop(1, 'rgba(25,18,12,0)'); x.fillStyle = g; x.fillRect(0, 0, w, h); }
+    x.strokeStyle = 'rgba(30,22,14,0.22)'; x.lineCap = 'round';
+    for (let i = 0; i < 30; i++) { const a = rnd() * 7, l = w * (0.22 + rnd() * 0.24); x.lineWidth = 6 + rnd() * 10; x.beginPath(); x.moveTo(c, c); x.lineTo(c + Math.cos(a) * l, c + Math.sin(a) * l); x.stroke(); }
+    const g = x.createRadialGradient(c, c, 0, c, c, w * 0.2); g.addColorStop(0, 'rgba(12,9,6,0.85)'); g.addColorStop(1, 'rgba(12,9,6,0)'); x.fillStyle = g; x.fillRect(0, 0, w, h); x.filter = 'none';
+  });
+  const scorchMat = new THREE.MeshBasicMaterial({ map: scorchTex, transparent: true, depthWrite: false, opacity: 0.65, polygonOffset: true, polygonOffsetFactor: -2 });
+  const scorchGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  // Marcas de impacto: todas en un único InstancedMesh (una sola llamada de dibujo); las más viejas se reutilizan
+  const BULLET_MARKS = false;   // true = las balas dejan marcas en suelo, muros y tanques
+  const MARKS = 80, marks = new THREE.InstancedMesh(scorchGeo, new THREE.MeshBasicMaterial({ map: scorchTex, transparent: true, depthWrite: false, opacity: 0.5, polygonOffset: true, polygonOffsetFactor: -1 }), MARKS);
+  marks.count = 0; marks.renderOrder = 0; marks.frustumCulled = false; scene.add(marks);
+  let markNext = 0, markKeys = new Set(), markT0 = 0;
+  const markM = new THREE.Matrix4(), markQ = new THREE.Quaternion(), markS = new THREE.Vector3(), markT = new THREE.Vector3(), markY = new THREE.Vector3(0, 1, 0);
+  function markAt(x, z, r) {
+    const key = Math.round(x) + ',' + Math.round(z); if (markKeys.has(key)) return; markKeys.add(key);   // una marca por explosión (aunque se vea varios fotogramas)
+    const k = r * (1.3 + Math.random() * 0.4);
+    marks.setMatrixAt(markNext, markM.compose(markT.set(x, 0.35 + markNext * 0.002, z), markQ.setFromAxisAngle(markY, Math.random() * 7), markS.set(k, 1, k)));
+    markNext = (markNext + 1) % MARKS; marks.count = Math.max(marks.count, markNext || MARKS); marks.instanceMatrix.needsUpdate = true;
+  }
+  // Marcas de bala recta en los muros: planito vertical pegado a la cara que tocó (otro InstancedMesh, una llamada)
+  const WMARKS = 120, wmarks = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: scorchTex, transparent: true, depthWrite: false, opacity: 0.55, polygonOffset: true, polygonOffsetFactor: -2 }), WMARKS);
+  wmarks.count = 0; wmarks.frustumCulled = false; scene.add(wmarks);
+  let wNext = 0; const Z = new THREE.Vector3(0, 0, 1), WN = new THREE.Vector3(), WR = new THREE.Quaternion();
+  function wallMarkAt(sx, sy) {   // sx, sy: donde chocó la bala (coordenadas del sim)
+    const key = 'w' + Math.round(sx) + ',' + Math.round(sy); if (markKeys.has(key)) return; markKeys.add(key);
+    let px, py, nx, ny;
+    if (!inArena(sx, sy, CFG.shot.r)) { const a = Math.atan2(sy - CFG.R, sx - CFG.R); nx = -Math.cos(a); ny = -Math.sin(a); px = CFG.R - nx * CFG.R; py = CFG.R - ny * CFG.R; }   // borde: cara interior
+    else {
+      const w = MAP.walls.find(w => circleRect(sx, sy, CFG.shot.r + 1, w)); if (!w) return;
+      const cx = w[0] + w[2] / 2, cy = w[1] + w[3] / 2;
+      if (w[4] === 'barrel') { const a = Math.atan2(sy - cy, sx - cx), rr = w[2] * BARREL_R; nx = Math.cos(a); ny = Math.sin(a); px = cx + nx * rr; py = cy + ny * rr; }
+      else { const dx = (sx - cx) / (w[2] / 2), dy = (sy - cy) / (w[3] / 2);
+        if (Math.abs(dx) > Math.abs(dy)) { nx = Math.sign(dx); ny = 0; px = cx + nx * w[2] / 2; py = clamp(sy, w[1] + 8, w[1] + w[3] - 8); }
+        else { nx = 0; ny = Math.sign(dy); py = cy + ny * w[3] / 2; px = clamp(sx, w[0] + 8, w[0] + w[2] - 8); } }
+    }
+    const [x, z] = P(px + nx * 0.6, py + ny * 0.6), k = 15 + Math.random() * 5;
+    WR.setFromUnitVectors(Z, WN.set(nx, 0, ny)).multiply(markQ.setFromAxisAngle(Z, Math.random() * 7));
+    wmarks.setMatrixAt(wNext, markM.compose(markT.set(x, 13 + Math.random() * 2, z), WR, markS.set(k, k, 1)));
+    wNext = (wNext + 1) % WMARKS; wmarks.count = Math.max(wmarks.count, wNext || WMARKS); wmarks.instanceMatrix.needsUpdate = true;
+  }
+  function clearMarks(s) { if (s.phase === 'menu' || s.t < markT0 - 0.5) { marks.count = 0; markNext = 0; markKeys = new Set(); wmarks.count = 0; wNext = 0; } markT0 = s.t; }   // partida nueva: suelo limpio
+  const r0 = CFG.tank.r;
+  const tankMarkGeo = new THREE.PlaneGeometry(1, 1), tankMarkMat = new THREE.MeshBasicMaterial({ map: scorchTex, transparent: true, depthWrite: false, opacity: 0.55, polygonOffset: true, polygonOffsetFactor: -3 });
+  const tankGeo = { hull: hullGeo(r0 * 2.05, 10, r0 * 1.5), track: trackGeo(r0 * 2.6, 9, 9), fender: new THREE.BoxGeometry(r0 * 2.3, 1.6, 11), belly: new THREE.BoxGeometry(r0 * 1.85, 7, (r0 - 3.5) * 2),
+    turret: new THREE.CylinderGeometry(9.5, 12, 7.5, 40), mantlet: new THREE.BoxGeometry(5, 6, 8), hatch: new THREE.CylinderGeometry(3.4, 3.6, 2, 24) };
   function tankModel(c) {   // modelo compartido por la partida y la vista previa del perfil
     const r = CFG.tank.r, g = new THREE.Group();
-    const tracks = [-1, 1].map(s => { const tr = box(r * 2.1, 10, 9, '#2a2a2a'); tr.position.set(0, 5, s * (r - 4)); g.add(tr); return tr; });
+    const shade = (col, k) => new THREE.Color(col).lerp(new THREE.Color(k > 0 ? '#ffffff' : '#000000'), Math.abs(k));
+    const part = (geo, m) => { const o = new THREE.Mesh(geo, m); o.castShadow = o.receiveShadow = true; return o; };
+    const tex = (col, m = hullTex) => new THREE.MeshLambertMaterial({ color: col, map: m });
+    // orugas: cadena con ruedas pequeñas pintadas en el costado y guardabarros encima
+    const trackMats = [new THREE.MeshLambertMaterial({ map: trackSide }), new THREE.MeshLambertMaterial({ map: trackTop })];   // ExtrudeGeometry: 0 = costados, 1 = contorno
+    const tracks = [-1, 1].map(s => {
+      const tr = new THREE.Group(); tr.position.set(0, 4.5, s * (r - 3.5));
+      tr.add(part(tankGeo.track, trackMats)); g.add(tr); return tr;
+    });
     const body = new THREE.Group(); g.add(body);                                // carrocería: vibra con el motor (las orugas no)
-    const hull = box(r * 1.9, 12, r * 1.5, c); hull.position.y = 12; body.add(hull);
-    const turret = new THREE.Group(); turret.position.y = 20; body.add(turret);
-    const dome = new THREE.Mesh(new THREE.CylinderGeometry(9, 11, 9, 16), mat(c)); dome.castShadow = true; turret.add(dome);
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, r + 12, 10), mat('#333'));
-    const pivot = new THREE.Group(); turret.add(pivot);                         // pivote para levantar el cañón
-    barrel.rotation.z = Math.PI / 2; barrel.position.x = (r + 12) / 2; barrel.castShadow = true; pivot.add(barrel);
-    const paint = col => { hull.material.color.set(col); dome.material.color.set(col); };
-    const seed = Math.random() * 100, rest = barrel.position.x;
-    // motor: vibración suave al ralentí (move 0) y algo más fuerte en marcha (move 1); recoil 1 -> 0 durante la parálisis; hit: destello al recibir un impacto
+    const fenders = [];   // sin guardabarros: las orugas se ven desde arriba
+    const hull = part(tankGeo.hull, tex(c)); hull.position.y = 8; body.add(hull);
+    const belly = part(tankGeo.belly, tex(shade(c, -0.35), boxTex)); belly.position.y = 5; body.add(belly);   // bajos: tapan el hueco entre orugas
+    const turret = new THREE.Group(); turret.position.y = 18; body.add(turret);
+    const tur = part(tankGeo.turret, tex(c, cylTex)); tur.position.y = 3.75; turret.add(tur);
+    const hatch = part(tankGeo.hatch, tex(shade(c, -0.25), cylTex)); hatch.position.set(-3, 8.4, 2); turret.add(hatch);
+    const pivot = new THREE.Group(); pivot.position.y = 3.5; turret.add(pivot);   // pivote para levantar el cañón
+    const barrel = new THREE.Group(); pivot.add(barrel);
+    const mant = part(tankGeo.mantlet, tex(shade(c, -0.2), boxTex)); mant.position.x = 10; barrel.add(mant);
+    const tube = part(new THREE.CylinderGeometry(2.6, 3, r + 8, 20), mat('#3a3d41')); tube.rotation.z = Math.PI / 2; tube.position.x = 12 + (r + 8) / 2; barrel.add(tube);
+    const muzzle = part(new THREE.CylinderGeometry(3.6, 3.6, 5, 20), mat('#2a2c2f')); muzzle.rotation.z = Math.PI / 2; muzzle.position.x = r + 18; barrel.add(muzzle);
+    const painted = [[hull, 0], [belly, -0.35], [tur, 0], [hatch, -0.25], [mant, -0.2], ...fenders.map(f => [f, -0.15])];
+    const paint = col => painted.forEach(([m, k]) => m.material.color.copy(shade(col, k)));
+    const seed = Math.random() * 100;
+    // motor: vibración suave al ralentí (move 0) y algo más fuerte en marcha (move 1); recoil 1 -> 0 durante la parálisis; hit: sacudida al recibir un impacto
     const animate = (now, recoil = 0, move = 0, hit = 0) => {
       const t = now / 1000 + seed, a = 0.11 + 0.22 * move, w = 0.0022 + 0.0045 * move;
       body.position.y = Math.sin(t * 50) * a + Math.sin(t * 33) * a * 0.4;
       const h = hit * hit, q = (1 - hit) * 30;                                  // impacto: sacudida que se suma a la vibración (PUM)
       body.rotation.x = Math.sin(t * 41) * w + Math.sin(q) * 0.12 * h; body.rotation.z = Math.sin(t * 36) * w + Math.sin(q * 0.8 + 1) * 0.09 * h;
       body.position.x = Math.sin(q * 1.3) * 2.2 * h; body.position.z = Math.cos(q * 1.1) * 1.4 * h;
-      barrel.position.x = rest - 7 * recoil;
+      barrel.position.x = -7 * recoil;
     };
     // restos: al morir el tanque queda desmontado y quemado en su sitio (y se monta de nuevo al reutilizarlo)
     let color = c;
+    const scorch = new THREE.Mesh(scorchGeo, scorchMat); scorch.position.y = 0.6; scorch.renderOrder = 1; scorch.visible = false; g.add(scorch);
     const wreck = on => {
-      const burnt = new THREE.Color(color).lerp(new THREE.Color('#1c1a18'), 0.7);
-      hull.material.color.copy(on ? burnt : new THREE.Color(color)); dome.material.color.copy(on ? burnt : new THREE.Color(color));
-      for (const m of [hull.material, dome.material]) m.emissive.setRGB(0, 0, 0);
+      scorch.visible = on; if (on) { const k = r * (7 + Math.random() * 1.2); scorch.scale.set(k, 1, k); scorch.rotation.y = Math.random() * 7; }
+      painted.forEach(([m, k]) => m.material.color.copy(on ? shade(color, k).lerp(new THREE.Color('#1c1a18'), 0.7) : shade(color, k)));
       body.position.set(0, on ? -3 : 0, 0); body.rotation.set(on ? 0.05 : 0, 0, on ? 0.14 : 0);
-      turret.position.set(on ? -14 : 0, on ? -12 : 20, on ? 20 : 0); turret.rotation.set(on ? 1.1 : 0, on ? 0.7 : 0, on ? 0.35 : 0);
-      tracks.forEach((tr, i) => { const s = i ? 1 : -1; tr.position.z = s * (r - 4 + (on ? 7 : 0)); tr.rotation.x = on ? s * 0.35 : 0; tr.position.y = on ? 3 : 5; });
-      barrel.position.x = rest;
+      turret.position.set(on ? -14 : 0, on ? -12 : 18, on ? 20 : 0); turret.rotation.set(on ? 1.1 : 0, on ? 0.7 : 0, on ? 0.35 : 0);
+      tracks.forEach((tr, i) => { const s = i ? 1 : -1; tr.position.z = s * (r - 3.5 + (on ? 7 : 0)); tr.rotation.x = on ? s * 0.35 : 0; tr.position.y = on ? 3 : 4.5; });
+      barrel.position.x = 0;
     };
-    return { g, turret, pivot, animate, wreck, paint: col => { color = col; paint(col); } };
+    // marcas de bala en la carrocería: planitos pegados a la cara que recibió el tiro (se mueven con el tanque)
+    const hitMarks = []; let hmNext = 0;
+    const addMark = (lx, lz) => {   // lx, lz: punto de impacto relativo al tanque (x adelante, z al lado)
+      const fx = Math.abs(lx) / 19.8 > Math.abs(lz) / 14.3, m = hitMarks[hmNext] || (hitMarks[hmNext] = new THREE.Mesh(tankMarkGeo, tankMarkMat));
+      if (fx) { m.position.set(Math.sign(lx) * 20.2, 12.5 + Math.random() * 2, clamp(lz, -9, 9)); m.rotation.set(0, Math.sign(lx) * Math.PI / 2, Math.random() * 7); }
+      else { m.position.set(clamp(lx, -14, 14), 12.5 + Math.random() * 2, Math.sign(lz) * 14.7); m.rotation.set(0, lz > 0 ? 0 : Math.PI, Math.random() * 7); }
+      m.scale.setScalar(12 + Math.random() * 3); body.add(m); hmNext = (hmNext + 1) % 10;
+    };
+    const clearHits = () => { hitMarks.forEach(m => body.remove(m)); hitMarks.length = 0; hmNext = 0; };
+    return { g, turret, pivot, animate, wreck, addMark, clearHits, paint: col => { color = col; paint(col); } };
   }
   function nameSprite(name) {   // texto del nombre como sprite (siempre mira a la cámara)
     const c = document.createElement('canvas'); c.width = 256; c.height = 64;
@@ -750,22 +1093,43 @@ const Render = (() => {
     s.scale.set(72, 18, 1); s.position.y = 14; return s;
   }
   function makeTank(t) {
-    const { g, turret, pivot, paint, animate, wreck } = tankModel(tankColor(t));
+    const { g, turret, pivot, paint, animate, wreck, addMark, clearHits } = tankModel(tankColor(t));
     const bar = new THREE.Group(), seg = 12, gap = 2, n = CFG.tank.hp;   // un segmento por impacto
     const segs = Array.from({ length: n }, (_, i) => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(seg, 5), new THREE.MeshBasicMaterial({ color: '#5c5', transparent: true }));
       m.position.x = (i - (n - 1) / 2) * (seg + gap); m.visible = SHOW_HP; bar.add(m); return m;
     });
     scene.add(g, bar);
-    return { g, turret, pivot, segs, bar, paint, animate, wreck, color: tankColor(t) };
+    return { g, turret, pivot, segs, bar, paint, animate, wreck, addMark, clearHits, color: tankColor(t) };
   }
   const aimRing = new THREE.Mesh(new THREE.RingGeometry(CFG.lob.splash - 3, CFG.lob.splash, 40),
                                  new THREE.MeshBasicMaterial({ color: '#c22', transparent: true, opacity: 0.8 }));
   aimRing.rotation.x = -Math.PI / 2; aimRing.position.y = 1; scene.add(aimRing);
 
   // Proyectiles y efectos: se sincronizan por id; los que ya no existen se quitan
-  const shotGeo = new THREE.SphereGeometry(1, 12, 10), shotMat = mat('#222'), fxGeo = new THREE.SphereGeometry(1, 16, 12);
+  const shotGeo = new THREE.SphereGeometry(1, 12, 10), shotMat = mat('#222'), fxGeo = new THREE.SphereGeometry(1, 28, 20);
   const meshes = { tank: new Map(), shot: new Map() }, fxPool = [];
+  // Explosión: bola deformada por ruido 3D, borde roto que se va comiendo con la edad, y color de fuego (blanco-amarillo
+  // en el centro, naranja, rojo oscuro y hollín en los bordes). Un material por bola del pool (como antes).
+  const NOISE3 = 'float h3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }' +
+    'float vn3(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);' +
+    ' return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),' +
+    '            mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + 1.0), f.x), f.y), f.z); }' +
+    'float fbm(vec3 p) { return vn3(p) * 0.55 + vn3(p * 2.1 + 3.1) * 0.3 + vn3(p * 4.3 + 7.7) * 0.15; }';
+  const fireMat = () => new THREE.ShaderMaterial({ transparent: true, depthWrite: false,
+    uniforms: { uK: { value: 0 }, uSeed: { value: 0 }, uHot: { value: new THREE.Color() }, uMid: { value: new THREE.Color() } },
+    vertexShader: 'uniform float uK, uSeed; varying vec3 vP, vN, vV; ' + NOISE3 +
+      'void main() { vec3 p = position; float n = fbm(p * 1.8 + uSeed + uK * 1.5); p *= 0.72 + 0.62 * n;' +
+      ' vP = position; vec4 mv = modelViewMatrix * vec4(p, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'uniform float uK, uSeed; uniform vec3 uHot, uMid; varying vec3 vP, vN, vV; ' + NOISE3 +
+      'void main() { float n = fbm(vP * 3.2 + uSeed * 1.7 - vec3(0.0, uK * 2.5, 0.0)); float face = clamp(dot(vN, vV), 0.0, 1.0);' +
+      ' float heat = face * 0.9 + n * 0.55 - uK * 0.95;' +                          // centro y huecos calientes, bordes y final fríos
+      ' float a = smoothstep(0.0, 0.12, n + face * 0.35 - 0.28 - uK * 0.55);' +   // el ruido se come la bola al envejecer
+      ' if (a < 0.02) discard;' +
+      ' vec3 c = mix(vec3(0.18, 0.11, 0.08), vec3(0.75, 0.18, 0.05), smoothstep(0.05, 0.35, heat));' +
+      ' c = mix(c, uMid, smoothstep(0.3, 0.6, heat)); c = mix(c, uHot, smoothstep(0.62, 0.95, heat));' +
+      ' gl_FragColor = vec4(c, a * (1.0 - uK * uK)); }' });
+  const FIRE = { boom: ['#fff3b0', '#ff8c1e'], hit: ['#ffe2a0', '#ff5a1e'], spark: ['#ffffff', '#ffe678'] };
   // Humo de los tanques tocados: partículas solo visuales (no forman parte del estado)
   // Todo el humo es un único objeto (THREE.Points con un shader sencillo): una sola llamada de dibujo aunque haya cientos de bocanadas
   const SMOKE_MAX = 500, smoke = [];
@@ -776,7 +1140,53 @@ const Render = (() => {
     vertexShader: 'attribute float size; attribute float alpha; attribute vec3 color; varying float vA; varying vec3 vC; uniform float uScale;' +
       'void main() { vA = alpha; vC = color; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = size * uScale / -mv.z; gl_Position = projectionMatrix * mv; }',
     fragmentShader: 'varying float vA; varying vec3 vC; void main() { float d = length(gl_PointCoord - 0.5); if (d > 0.5) discard; gl_FragColor = vec4(vC, vA * (1.0 - smoothstep(0.3, 0.5, d))); }' });
-  const smokePts = new THREE.Points(smokeGeo, smokeMat); smokePts.frustumCulled = false; scene.add(smokePts);
+  const smokePts = new THREE.Points(smokeGeo, smokeMat); smokePts.frustumCulled = false; smokePts.renderOrder = 2; scene.add(smokePts);   // el humo se pinta después de las explosiones
+  // Polvo de las orugas: otro único THREE.Points. Su color es el de la arena con la MISMA luz que el suelo
+  // (cielo + sol según su inclinación) y la misma sombra de nubes, así brilla igual que el suelo de debajo
+  const DUST_MAX = 400, dust = [];
+  const dustGeo = new THREE.BufferGeometry(), dPos = new Float32Array(DUST_MAX * 3), dSize = new Float32Array(DUST_MAX), dAlpha = new Float32Array(DUST_MAX), dSeed = new Float32Array(DUST_MAX), dAge = new Float32Array(DUST_MAX);
+  dustGeo.setAttribute('position', new THREE.BufferAttribute(dPos, 3)); dustGeo.setAttribute('size', new THREE.BufferAttribute(dSize, 1)); dustGeo.setAttribute('alpha', new THREE.BufferAttribute(dAlpha, 1));
+  dustGeo.setAttribute('seed', new THREE.BufferAttribute(dSeed, 1)); dustGeo.setAttribute('age', new THREE.BufferAttribute(dAge, 1));
+  const sunUp = sun.position.clone().normalize().y;                              // el suelo mira hacia arriba: luz directa = sol * cos(ángulo)
+  const dustMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false,
+    uniforms: { uScale: smokeMat.uniforms.uScale, uCloudT: cloudU.t, uCloudMap: cloudU.map, uAlb: { value: new THREE.Color('#c99652') },
+      uAmb: { value: hemi.color.clone().multiplyScalar(hemi.intensity) }, uDir: { value: sun.color.clone().multiplyScalar(sun.intensity * sunUp) } },
+    vertexShader: 'attribute float size; attribute float alpha; attribute float seed; attribute float age; varying float vA, vS, vK; varying vec2 vXZ; uniform float uScale;' +
+      'void main() { vA = alpha; vS = seed; vK = age; vXZ = position.xz; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = size * uScale / -mv.z; gl_Position = projectionMatrix * mv; }',
+    // bocanadas con borde roto por ruido (se van deshaciendo al envejecer) y granos de tierra (seed < 0): puntos duros
+    fragmentShader: 'varying float vA, vS, vK; varying vec2 vXZ; uniform float uCloudT; uniform sampler2D uCloudMap; uniform vec3 uAlb, uAmb, uDir;' +
+      'float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }' +
+      'float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + 1.0), f.x), f.y); }' +
+      'void main() { float d = length(gl_PointCoord - 0.5); if (d > 0.5) discard; float a, sh;' +
+      'if (vS < 0.0) { a = 1.0 - smoothstep(0.3, 0.5, d); sh = 0.8; }' +
+      'else { vec2 q = gl_PointCoord * 4.0 + vS * 17.0; float n = vn(q) * 0.65 + vn(q * 2.3 + 5.0) * 0.35;' +
+      '  a = smoothstep(0.0, 0.06, (0.5 - d) * 1.6 + n * 0.75 - 0.42 - vK * 0.35); sh = 0.82 + 0.3 * n; }' +
+      'float cs = smoothstep(0.2, 0.7, texture2D(uCloudMap, vXZ / 1000.0 + vec2(uCloudT * 0.0035, uCloudT * 0.002)).r);' +
+      'vec3 c = uAlb * (uAmb * (1.0 - 0.05 * cs) + uDir * (1.0 - 0.5 * cs)) * sh;' +
+      'gl_FragColor = vec4(min(c, 1.0), vA * a); }' });
+  const dustPts = new THREE.Points(dustGeo, dustMat); dustPts.frustumCulled = false; dustPts.renderOrder = 1; scene.add(dustPts);
+  function kickDust(x, z, hull, side) {   // una bocanada detrás de una oruga (side -1/1), echada hacia atrás y hacia fuera
+    if (dust.length >= DUST_MAX) return;
+    const c = Math.cos(hull), n = Math.sin(hull), r = CFG.tank.r, l = (r - 3.5) * side;
+    dust.push({ x: x - c * r * 1.05 - n * l + (Math.random() - 0.5) * 4, y: 2 + Math.random() * 2, z: z - n * r * 1.05 + c * l + (Math.random() - 0.5) * 4,
+      vx: -c * 6 - n * side * 4 + (Math.random() - 0.5) * 6, vy: 2 + Math.random() * 3, vz: -n * 6 + c * side * 4 + (Math.random() - 0.5) * 6,
+      age: 0, life: 0.7 + Math.random() * 0.4, size: 4.5 + Math.random() * 3, seed: Math.random() * 10 });
+    for (let i = 0; i < 3 && dust.length < DUST_MAX; i++)   // granitos de tierra: saltan y caen
+      dust.push({ x: x - c * r - n * l + (Math.random() - 0.5) * 6, y: 1.5, z: z - n * r + c * l + (Math.random() - 0.5) * 6, vx: -c * 12 + (Math.random() - 0.5) * 12, vy: 8 + Math.random() * 8,
+        vz: -n * 12 + (Math.random() - 0.5) * 12, age: 0, life: 0.45 + Math.random() * 0.3, size: 0.9 + Math.random() * 0.9, seed: -1, grain: true });
+  }
+  function stepDust(dt) {
+    let n = 0;
+    for (const p of dust) {
+      const k = (p.age += dt) / p.life; if (k >= 1) continue;
+      if (p.grain) { p.vy -= 140 * dt; if (p.y < 0.5) continue; } else { const f = Math.exp(-3 * dt); p.vx *= f; p.vz *= f; p.vy -= 14 * dt; if (p.y < 1.5) { p.y = 1.5; p.vy = 0; } }
+      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+      dPos[n * 3] = p.x; dPos[n * 3 + 1] = p.y; dPos[n * 3 + 2] = p.z; dSeed[n] = p.seed; dAge[n] = k;
+      dSize[n] = p.grain ? 2 * p.size : 2 * p.size * (0.8 + 0.7 * k); dAlpha[n] = p.grain ? 1 : 0.75 * (1 - k * k) * Math.min(1, k * 8); dust[n++] = p;
+    }
+    dust.length = n; dustGeo.setDrawRange(0, n);
+    for (const k of ['position', 'size', 'alpha', 'seed', 'age']) dustGeo.attributes[k].needsUpdate = true;
+  }
   let lastDraw = 0, hurtAt = -1e9, overAt = 0;
   const tmpC = new THREE.Color();
   function puff(x, z, heavy, own, y = 26) {   // own: el tuyo, más transparente para no taparte la vista
@@ -832,10 +1242,29 @@ const Render = (() => {
       `<tr class="${t.id === localId ? 'me' : ''} ${t.dead && s.phase !== 'over' ? 'out' : ''}"><td>${i + 1}</td><td><i class="chip" style="background:${tankColor(t)}"></i>${esc(t.name || '')}${t.id === localId ? ' <small>(tú)</small>' : ''}</td><td>${w}</td></tr>`).join('')}</tbody></table>`;
     if (html !== boardHtml) board.innerHTML = boardHtml = html;
   }
-  function spectatorCamera() {   // vista aérea de toda la arena
-    const now = performance.now(), k = 1 - Math.exp(-3 * Math.min(0.1, (now - lastT) / 1000)); lastT = now;
-    camera.position.lerp(V.set(0, CFG.R * 2.1, CFG.R * 0.9), k);
-    camLook.lerp(V2.set(0, 0, 0), k); camera.lookAt(camLook);
+  // espectador: la cámara se acerca todo lo que puede sin dejar fuera a ningún tanque vivo (con margen al borde)
+  const specCam = new THREE.PerspectiveCamera(), specDir = new THREE.Vector3(0, 2.1, 0.9).normalize(), specP = new THREE.Vector3(), specC = new THREE.Vector3();
+  function specFits(pts, D) {
+    specCam.position.copy(specC).addScaledVector(specDir, D); specCam.lookAt(specC); specCam.updateMatrixWorld(); specCam.matrixWorldInverse.copy(specCam.matrixWorld).invert();
+    for (const [x, z] of pts) for (const y of [0, 28]) {
+      specP.set(x, y, z).project(specCam);
+      if (specP.z > 1 || Math.abs(specP.x) > 0.8 || Math.abs(specP.y) > 0.75) return false;   // margen: 20 % a los lados, 25 % arriba y abajo
+    }
+    return true;
+  }
+  function spectatorCamera(s) {
+    const now = performance.now(), k = 1 - Math.exp(-2.5 * Math.min(0.1, (now - lastT) / 1000)); lastT = now;
+    const alive = s.tanks.filter(t => !t.dead), m = CFG.tank.r * 1.5, pts = [];
+    for (const t of alive) { const [x, z] = P(t.x, t.y); pts.push([x - m, z - m], [x + m, z - m], [x - m, z + m], [x + m, z + m]); }
+    if (!pts.length) pts.push([-CFG.R, -CFG.R], [CFG.R, CFG.R]);
+    const xs = pts.map(p => p[0]), zs = pts.map(p => p[1]);
+    specC.set((Math.min(...xs) + Math.max(...xs)) / 2, 0, (Math.min(...zs) + Math.max(...zs)) / 2);
+    Object.assign(specCam, { fov: camera.fov, aspect: camera.aspect, near: camera.near, far: camera.far }); specCam.updateProjectionMatrix();
+    let lo = 140, hi = CFG.R * 4;                                              // búsqueda de la distancia mínima que encuadra a todos
+    if (!specFits(pts, hi)) lo = hi; else for (let i = 0; i < 18; i++) { const mid = (lo + hi) / 2; if (specFits(pts, mid)) hi = mid; else lo = mid; }
+    const D = Math.max(lo, hi);
+    camera.position.lerp(V.copy(specC).addScaledVector(specDir, D), k);
+    camLook.lerp(specC, k); camera.lookAt(camLook);
   }
   function winnerCamera(ts) {   // al acabar: la cámara se acerca al ganador, o encuadra a todo el equipo ganador
     const now = performance.now(), k = 1 - Math.exp(-2.5 * Math.min(0.1, (now - lastT) / 1000)); lastT = now;
@@ -868,8 +1297,8 @@ const Render = (() => {
   return draw;
   function draw(s, localId) {
     if (levelKey !== MAP.id) buildLevel();
-    const now = performance.now(), dt = Math.min(0.1, (now - (lastDraw || now)) / 1000); lastDraw = now;
-    stepSmoke(dt); adaptQuality(dt);
+    const now = performance.now(), dt = Math.min(0.1, (now - (lastDraw || now)) / 1000); lastDraw = now; cloudU.t.value = now / 1000;
+    stepSmoke(dt); stepDust(dt); adaptQuality(dt);
     sync(meshes.tank, s.tanks, makeTank, (m, t) => {
       if (m.color !== tankColor(t)) m.paint(m.color = tankColor(t));
       m.bar.visible = !t.dead;
@@ -883,6 +1312,8 @@ const Render = (() => {
       if (!t.dead) { m.turret.rotation.y = t.hull - t.aim; m.pivot.rotation.z = t.pitch; }
       const moved = Math.hypot(x - (m.lx ?? x), z - (m.lz ?? z)) > 0.05; m.lx = x; m.lz = z;
       m.move = (m.move || 0) + ((moved ? 1 : 0) - (m.move || 0)) * 0.12;
+      if (moved && !t.dead && s.phase !== 'menu') { m.dust = (m.dust || 0) + dt * 20; while (m.dust >= 1) { m.dust--; kickDust(x, z, t.hull, Math.random() < 0.5 ? -1 : 1); } }   // polvo al rodar
+      if (m.hp != null && t.hp > m.hp) m.clearHits();   // partida nueva: carrocería limpia
       if (m.hp != null && t.hp < m.hp && !t.dead) { m.hitAt = now; if (t.id === localId) hurtAt = now; }   // impacto recibido
       m.hp = t.hp;
       const hit = Math.max(0, 1 - (now - (m.hitAt || -1e9)) / 450);
@@ -897,36 +1328,47 @@ const Render = (() => {
     });
     sync(meshes.shot, s.shots, p => { const m = new THREE.Mesh(shotGeo, shotMat); m.castShadow = true; m.scale.setScalar(CFG.shot.r); scene.add(m); return m; },
       (m, p) => { const [x, z] = P(p.x, p.y); m.position.set(x, p.kind === 'shot' ? 20 : 20 + p.z, z); });
-    fxPool.forEach(m => (m.visible = false));
+    fxPool.forEach(m => (m.visible = false)); clearMarks(s);
     s.fx.forEach((f, i) => {
-      const m = fxPool[i] || (fxPool[i] = scene.add(new THREE.Mesh(fxGeo, new THREE.MeshBasicMaterial({ transparent: true }))).children.at(-1));
-      const k = f.age / f.life, [x, z] = P(f.x, f.y);
-      m.visible = true; m.position.set(x, 20 + (f.z || 0), z); m.scale.setScalar(f.r * (0.4 + 0.6 * k));   // f.z: altura (choques en el aire)
-      m.material.color.set(f.kind === 'boom' ? '#ff8c1e' : f.kind === 'hit' ? '#ff5a1e' : '#ffe678'); m.material.opacity = 1 - k;
+      const m = fxPool[i] || (fxPool[i] = scene.add(new THREE.Mesh(fxGeo, fireMat())).children.at(-1));   // sin escribir profundidad: nunca tapa el humo
+      const k = f.age / f.life, [x, z] = P(f.x, f.y), u = m.material.uniforms, c = FIRE[f.kind] || FIRE.boom;
+      m.visible = true; m.position.set(x, 20 + (f.z || 0), z); m.scale.setScalar(f.r * (0.45 + 0.75 * Math.sqrt(k)));   // f.z: altura (choques en el aire)
+      u.uK.value = k; u.uSeed.value = (Math.abs(f.x * 7.31 + f.y * 3.17) % 50); u.uHot.value.set(c[0]); u.uMid.value.set(c[1]);
+      m.rotation.set(u.uSeed.value, u.uSeed.value * 2.3, 0);
+      if (!BULLET_MARKS) {}   // marcas de bala desactivadas (Ella las quitó); la mancha de tanque muerto se mantiene
+      else if (f.kind === 'boom' && f.r === CFG.lob.splash) markAt(x, z, f.r);   // marca solo donde cae una parábola (no en choques de balas en el aire)
+      else if (f.kind === 'spark') wallMarkAt(f.x, f.y);                 // bala recta contra un muro: marca en su cara
+      else if (f.kind === 'hit' && !markKeys.has('h' + Math.round(f.x) + ',' + Math.round(f.y))) {   // bala contra un tanque: marca en su carrocería
+        markKeys.add('h' + Math.round(f.x) + ',' + Math.round(f.y));
+        let best = null, bd = (CFG.tank.r + 12) ** 2; for (const t of s.tanks) { const d = dist2(f.x, f.y, t.x, t.y); if (d < bd) { bd = d; best = t; } }
+        const tm = best && meshes.tank.get(best.id);
+        if (tm) { const dx = f.x - best.x, dy = f.y - best.y, c = Math.cos(best.hull), n = Math.sin(best.hull); tm.addMark(dx * c + dy * n, -dx * n + dy * c); }
+      }
     });
-    const me = s.tanks.find(t => t.id === localId), menu = s.phase === 'menu';
-    hud.hidden = menu; document.body.classList.toggle('playing', !menu && !me.dead && s.phase !== 'over'); document.body.classList.toggle('ingame', !menu);
+    const me = s.tanks.find(t => t.id === localId) || { id: -1, dead: 1, hp: 0, x: CFG.R, y: CFG.R, aim: 0, deadAt: -99 }, menu = s.phase === 'menu';   // sin tanque propio (demo): espectador
+    hud.hidden = menu || Attract.on; document.body.classList.toggle('demo', Attract.on); document.body.classList.toggle('playing', !menu && !me.dead && s.phase !== 'over'); document.body.classList.toggle('ingame', !menu);
     if (menu) { aimRing.visible = false; big.textContent = sub.textContent = ''; board.hidden = true; overBtns.hidden = true; orbitCamera(s); renderer.render(scene, camera); return; }
     aimRing.visible = !me.dead; aimRing.material.opacity = me.cd ? 0.25 : 0.8;   // dónde caerá la parábola
     { const [x, z] = P(...Weapons.lobTarget(me)); aimRing.position.x = x; aimRing.position.z = z; }
     const over = s.phase === 'over', w = over && s.winner != null ? s.tanks[s.winner] : null;
     if (over) aimRing.visible = false;
     if (w) winnerCamera(s.tanks.filter(t => t === w || (w.side != null && t.side === w.side && !t.dead)));
-    else if (me.dead) spectatorCamera(); else followCamera(me);
+    else if (me.dead) spectatorCamera(s); else followCamera(me);
     { const h = Math.max(0, 1 - (now - hurtAt) / 450);
       if (h > 0 && !me.dead && !over) camera.position.add(V.set((Math.random() - 0.5) * 7 * h, (Math.random() - 0.5) * 5 * h, (Math.random() - 0.5) * 7 * h)); }
     hud.textContent = `Vida: ${Math.max(0, me.hp)}   ·   Rivales: ${s.tanks.filter(t => foe(me, t) && !t.dead).length}`;
     let msg = '', note = '';
     if (over) { msg = !w ? 'EMPATE' : w.side != null ? `${TEAMS[w.side].en} Wins!` : `${(w.name || '').replace(/^🖥️ /, '')} Wins!`;   // la cámara va al ganador
       note = w && !foe(me, w) ? '¡Has ganado!' : ''; }
+    else if (Attract.on) msg = '';
     else if (me.dead) { msg = s.t - (me.deadAt || 0) < 2 ? 'YOU LOSE!' : ''; note = 'Modo espectador'; }
     else msg = s.phase === 'countdown' ? String(Math.ceil(s.timer)) : s.timer < 0.8 ? 'GO!' : '';
     if (big.textContent !== msg) big.textContent = msg;
     if (sub.textContent !== note) sub.textContent = note;
     if (over && !overAt) overAt = now; if (!over) overAt = 0;
-    drawBoard(s, localId, (over && now - overAt > 3000) || Keyboard.board() || Touch.board(), !over);   // al acabar: 3 s de cámara al ganador y luego el ranking
-    overBtns.hidden = !(me.dead || over); overBtns.dataset.over = over;
-    overlay.classList.toggle('spec', !!me.dead && !over); overlay.classList.toggle('over', over);   // espectador: botones abajo para no tapar la vista
+    drawBoard(s, localId, !Attract.on && ((over && now - overAt > 3000) || Keyboard.board() || Touch.board()), !over);   // al acabar: 3 s de cámara al ganador y luego el ranking
+    overBtns.hidden = Attract.on || !(me.dead || over); overBtns.dataset.over = over;
+    overlay.classList.toggle('spec', !!me.dead && !over && !Attract.on); overlay.classList.toggle('over', over);   // espectador: botones abajo para no tapar la vista
     renderer.render(scene, camera);
   };
 })();
@@ -1053,6 +1495,7 @@ const Menu = (() => {
            lobby(room, l) { lobby = { ...l, room }; if (current !== 'setup') go('setup'); paint(); },   // la sala online se repinta con cada cambio
            inLobby: () => current === 'setup' && !!lobby,
            hide() { root.hidden = true; document.activeElement.blur(); },
+           get idle() { return !root.hidden && current === 'start'; },
            onEnter: (s, f) => { enterHooks[s] = f; }, current: () => current, onLeave: (s, f) => { leaveHooks[s] = f; } };
 })();
 
@@ -1128,7 +1571,7 @@ const WsNet = url => {
 };
 // Dirección del servidor. Vacía = el mismo sitio desde el que se abre el juego (así funciona en Render).
 // Para jugar online abriendo el HTML en local, pon aquí la URL, p. ej. 'wss://tanques.onrender.com'.
-const GAME_VERSION = '14';   // súbelo cuando cambie el protocolo: no se mezclan versiones en una partida
+const GAME_VERSION = '16';   // súbelo cuando cambie el protocolo: no se mezclan versiones en una partida
 const SERVER_URL = 'wss://tanques-server-wbpm.onrender.com';
 // abierto desde la web del servidor (Render): usa ese mismo servidor; abierto como archivo o en Claude: SERVER_URL
 const WS_URL = /^https?:$/.test(location.protocol) && !/claude|anthropic|usercontent/.test(location.hostname) ? location.origin.replace(/^http/, 'ws') : SERVER_URL;
@@ -1181,7 +1624,7 @@ const SPRITE = {"shot": [0.0, 1.72], "boom": [1.87, 3.2], "idle": [5.22, 2.0], "
 const Sound = (() => {
   let pref = {}; try { pref = JSON.parse(localStorage.getItem('tanques.audio')) || {}; } catch {}
   let music = pref.music !== false, sfx = pref.sfx !== false, duck = 1;
-  let vol = { music: pref.vm ?? 1, sfx: pref.vs ?? 1 };   // volumen 0..1 de cada uno (además del silencio)
+  let vol = { music: pref.v2 ? pref.vm ?? 0.3 : 0.3, sfx: pref.vs ?? 1 };   // música al 30 % por defecto (v2: se reinicia una vez)   // volumen 0..1 de cada uno (además del silencio)
   let ctx = null, musicGain, sfxGain, noiseBuf, engine = null, sprite = null;
   const MUSIC_VOL = 0.75;
   function unlock() {   // el navegador solo deja sonar tras un toque o una tecla
@@ -1277,7 +1720,7 @@ const Sound = (() => {
   let prev = { t: -1, cd: [], phase: null, x: 0, y: 0 }; const heard = new Map();
   function frame(s, localId, paused) {
     if (!ctx) return;
-    const d = s.phase === 'menu' || s.phase === 'over' ? 1 : 0; if (d !== duck) { duck = d; setMusic(d ? 1.6 : 0.25); }   // la música solo suena fuera de la acción: se apaga al jugar y vuelve en crescendo
+    const d = s.phase === 'menu' || s.phase === 'over' || Attract.on ? 1 : 0; if (d !== duck) { duck = d; setMusic(d ? 1.6 : 0.25); }   // la música solo suena fuera de la acción: se apaga al jugar y vuelve en crescendo
     const me = s.tanks[localId];
     if (s.t < prev.t || s.tanks.length !== prev.cd.length) { prev = { t: s.t, cd: s.tanks.map(t => t.cd), phase: s.phase, x: me ? me.x : 0, y: me ? me.y : 0 }; heard.clear(); return; }   // partida nueva
     ear = me && !me.dead ? me : null;
@@ -1301,7 +1744,7 @@ const Sound = (() => {
   // ---- volumen y silencio (menú: botón 🔊 de la esquina; partida: menú de Exit) ----
   const row = (k, icon, label) => `<div class="audrow"><button data-aud="${k}" aria-label="Silenciar ${label}">${icon}</button><span>${label}</span><input type="range" min="0" max="100" step="5" data-vol="${k}" aria-label="Volumen ${label}"><b data-voln="${k}"></b></div>`;
   document.querySelectorAll('.audio').forEach(el => { el.innerHTML = row('music', '🎵', 'Música') + row('sfx', '🔊', 'Efectos'); });
-  const save = () => { try { localStorage.setItem('tanques.audio', JSON.stringify({ music, sfx, vm: vol.music, vs: vol.sfx })); } catch {} };
+  const save = () => { try { localStorage.setItem('tanques.audio', JSON.stringify({ music, sfx, vm: vol.music, vs: vol.sfx, v2: 1 })); } catch {} };
   function paint() {
     document.querySelectorAll('[data-aud]').forEach(b => b.classList.toggle('off', !(b.dataset.aud === 'music' ? music : sfx)));
     document.querySelectorAll('[data-vol]').forEach(r => { if (document.activeElement !== r) r.value = Math.round(vol[r.dataset.vol] * 100); });
@@ -1389,6 +1832,7 @@ const Game = (() => {
       v = { ...b, tanks: b.tanks.map(tb => { const ta = a.tanks[tb.id]; return ta && !tb.dead ? { ...tb, x: L(ta.x, tb.x), y: L(ta.y, tb.y), aim: A(ta.aim, tb.aim), hull: A(ta.hull, tb.hull), pitch: ta.pitch + (tb.pitch - ta.pitch) * kb } : tb; }),
         shots: b.shots.map(pb => { const pa = a.shots.find(p => p.id === pb.id); return pa ? { ...pb, x: L(pa.x, pb.x), y: L(pa.y, pb.y), z: L(pa.z || 0, pb.z || 0) } : pb; }) };
     }
+    if (v.phase === 'over') return v;                                          // fin: mi tanque también lo mueve el servidor (vuelta de honor)
     const own = ['cd', 'stun', 'windup', 'pitch', 'lastLob'].reduce((o, k) => (o[k] = mine[k], o), pose(mine));
     v = { ...v, tanks: v.tanks.map(t => t.id === localId ? { ...t, ...own } : t),   // mi tanque y mis balas: siempre la versión local
           shots: v.shots.filter(p => p.owner !== localId || !ghosts.shots.some(g => g.real === p.id)).concat(ghosts.shots) };
@@ -1401,6 +1845,23 @@ const Game = (() => {
   function begin(o) {   // las wins se mantienen en rematch y al cambiar ajustes; se ponen a 0 al salir al menú
     lastOpts = o; start(o, sessionWins); sessionWins = state.wins;
   }
+  // ---- modo demo ----
+  let idleAt = performance.now(), demoOverAt = 0, swallowUntil = 0, lastDemo = '';
+  const DEMO_FIGHTS = [[8, 2], [6, 3], [8, 4]];   // [bots, equipos]: 4v4, 2v2v2, 2v2v2v2
+  function startDemo() {   // cada pelea demo, distinta de la anterior: formato, mapa (S o M) y nivel de obstáculos (3-5) al azar
+    let o; do { const [bots, nTeams] = DEMO_FIGHTS[Math.random() * 3 | 0]; o = { bots, nTeams, map: Math.random() < 0.5 ? 'S' : 'M', level: 3 + (Math.random() * 3 | 0) }; }
+    while (JSON.stringify(o) === lastDemo); lastDemo = JSON.stringify(o);
+    Menu.hide(); Attract.on = true; demoOverAt = 0; sessionWins = {};
+    start({ map: o.map, level: o.level, roster: lineup([], o.bots, { mode: 'teams', nTeams: o.nTeams }), localId: -1 });
+  }
+  const wake = e => {   // cualquier tecla o toque: cuenta como actividad; en la demo, la quita y vuelve al menú (sin pulsar nada debajo)
+    idleAt = performance.now();
+    if (!Attract.on) return;
+    e.stopImmediatePropagation(); if (e.cancelable) e.preventDefault();
+    Attract.on = false; swallowUntil = idleAt + 600; menu();
+  };
+  for (const ev of ['pointerdown', 'touchstart', 'keydown', 'wheel']) addEventListener(ev, wake, { capture: true, passive: false });
+  addEventListener('click', e => { if (performance.now() < swallowUntil) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
   function menu() { lastOpts = null; sessionWins = {}; if (mode !== 'local') Net.leave(); mode = 'local'; document.body.dataset.role = mode; preview(Menu.opts()); Menu.show(begin, preview); }
   // Demo online: los demás jugadores los controla la IA hasta que haya servidor
   Online.onStart(o => { Menu.hide(); begin(o); });
@@ -1423,6 +1884,8 @@ const Game = (() => {
   document.getElementById('toMenu').onclick = e => { e.target.blur(); menu(); };
   function frame(now) {
     acc += Math.min(0.25, (now - last) / 1000); last = now;
+    if (!Attract.on && Menu.idle && now - idleAt > 4000) startDemo();
+    if (Attract.on && state.phase === 'over') { demoOverAt = demoOverAt || now; if (now - demoOverAt > 9000) startDemo(); }   // 9 s mirando a los ganadores y otra
     if (paused && state.phase === 'menu') pause(false);
     if (paused && mode === 'local') acc = 0;
     while (acc >= CFG.STEP) {
