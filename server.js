@@ -45,6 +45,7 @@ wss.on('connection', ws => {
     const r = ws.room, isHost = r && r.players[0].ws === ws;
     switch (m.t) {
       case 'list': return send(ws, { t: 'rooms', rooms: lobbyList() });
+      case 'ping': return send(ws, { t: 'pong', c: m.c });   // para medir el ping
       case 'create': {
         leave(ws);
         const room = { id: String(nextId++), name: clean(m.name, 24) || 'Partida', map: MAPS.includes(m.map) ? m.map : 'S', v: clean(m.v, 10), level: level(m.level), bots: 0, mode: 'ffa', nTeams: 2, teams: {}, started: false, players: [] };

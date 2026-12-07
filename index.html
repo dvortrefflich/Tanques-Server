@@ -100,6 +100,8 @@
   #modes .count{white-space:nowrap;width:auto}#nteams{padding-left:12px;border-left:1px solid #ffffff40}#nteams[hidden]{display:none}#nteams .count{width:48px}
   .slots li.pick{cursor:pointer}.slots li.pick:hover{background:#ffffff33}.slots .team{font:600 12px system-ui;opacity:.8}
   @media (max-width:640px){.setup{flex-wrap:wrap}}
+  #ping{display:none;position:absolute;left:16px;top:38px;font:600 13px system-ui;color:#fff;opacity:.75;text-shadow:0 1px 3px #000a}
+  body.ingame:not([data-role=local]) #ping{display:block}
   #hud{position:absolute;left:14px;top:10px;font:bold 20px system-ui;color:#fff;text-shadow:0 2px 4px #000a;white-space:pre}
   #touch,#rotate{display:none}
   body.touch{margin:0;height:100dvh;overflow:hidden;overscroll-behavior:none}
@@ -131,7 +133,7 @@
 </head>
 <body>
 <div id="view">
-  <div id="hud"></div>
+  <div id="hud"></div><div id="ping"></div>
   <div id="touch"><div id="stick"><div id="knob"></div></div>
     <button id="fsBtn" aria-label="Pantalla completa">⛶</button><button id="tabBtn" aria-label="Ranking">🏆</button><div class="tbtns"><button data-btn="lob">Parábola</button><button data-btn="fire">Recto</button></div></div>
   <div id="overlay"><div id="big"></div>
@@ -1066,7 +1068,9 @@ const DemoNet = (() => {
 })();
 // Cliente real: habla con server.js por WebSocket
 const WsNet = url => {
-  let ws, myId, pendingList = null;
+  let ws, myId, pendingList = null, ping = 0;
+  const showPing = () => { document.getElementById('ping').textContent = `Ping ${Math.round(ping)} ms`; };   // ida y vuelta hasta el servidor
+  setInterval(() => tx({ t: 'ping', c: performance.now() }), 2000);
   const tx = m => ws && ws.readyState === 1 && ws.send(JSON.stringify(m, (k, v) => typeof v === 'number' ? Math.round(v * 100) / 100 : v));
   const mark = r => ({ ...r, players: r.players.map(p => ({ ...p, you: p.id === myId })) });
   const handle = m => {
@@ -1079,6 +1083,7 @@ const WsNet = url => {
     else if (m.t === 'left') bus.emit('left', m.id);
     else if (m.t === 'closed') bus.emit('closed', 'El anfitrión ha cerrado la partida.');
     else if (m.t === 'error') bus.emit('error', m.msg);
+    else if (m.t === 'pong') { const rtt = performance.now() - m.c; ping = ping ? ping * 0.7 + rtt * 0.3 : rtt; showPing(); }
   };
   return {
     MAX: 8, mode: 'online',
@@ -1104,9 +1109,10 @@ const WsNet = url => {
 };
 // Dirección del servidor. Vacía = el mismo sitio desde el que se abre el juego (así funciona en Render).
 // Para jugar online abriendo el HTML en local, pon aquí la URL, p. ej. 'wss://tanques.onrender.com'.
-const GAME_VERSION = '11';   // súbelo cuando cambie el protocolo: no se mezclan versiones en una partida
+const GAME_VERSION = '12';   // súbelo cuando cambie el protocolo: no se mezclan versiones en una partida
 const SERVER_URL = 'wss://tanques-server-wbpm.onrender.com';
-const WS_URL = SERVER_URL || (/^https?:$/.test(location.protocol) && !/claude|anthropic|usercontent/.test(location.hostname) ? location.origin.replace(/^http/, 'ws') : '');
+// abierto desde la web del servidor (Render): usa ese mismo servidor; abierto como archivo o en Claude: SERVER_URL
+const WS_URL = /^https?:$/.test(location.protocol) && !/claude|anthropic|usercontent/.test(location.hostname) ? location.origin.replace(/^http/, 'ws') : SERVER_URL;
 let Net = DemoNet;   // Online.connect() pasa a WsNet si el servidor responde
 
 // ===== ONLINE: crear / unirse; la sala usa la pantalla de partida del menú =====
@@ -1164,6 +1170,7 @@ const Game = (() => {
       : mode === 'host' && !r[t.id].bot ? remoteIntent(t.id) : Bot()]));
     document.body.dataset.role = mode;
     mine = { ...state.tanks[localId] }; ghosts = { shots: [], fx: [], score: {}, nextId: 1e6, phase: 'play', tanks: [] }; pressed = {}; snaps = [];
+    base = state; clock = null; jitter = 0.02;
   }
   const remoteIntent = id => () => {   // disparo pendiente de un jugador remoto: se guarda hasta que su tanque pueda disparar
     const q = remote[id], t = state.tanks[id]; if (!q) return emptyIntent();
@@ -1186,14 +1193,30 @@ const Game = (() => {
     ghosts.shots = ghosts.shots.filter(p => !p.gone);
     if (tick % 2 === 0 || pressed.fire || pressed.lob) { Net.sendInput({ fire: !!pressed.fire, lob: !!pressed.lob, p: pose(mine) }); pressed = {}; }   // 30 Hz; el disparo, al instante
   }
-  function view() {   // pinta un paso por detrás, interpolando entre las dos últimas fotos del anfitrión
+  // Red: el anfitrión manda solo lo que cambia (≈3 veces menos datos); lo fijo (nombre, color, equipo…) cada cliente ya lo tiene
+  const DYN = ['x', 'y', 'aim', 'hull', 'hp', 'dead', 'cd', 'stun', 'windup', 'pitch', 'lastLob', 'deadAt'];
+  const pack = s => ({ t: s.t, ph: s.phase, tm: s.timer, w: s.winner, wins: s.wins, k: s.tanks.map(t => DYN.map(f => +t[f] || 0)), sh: s.shots, fx: s.fx });
+  const unpack = (m, base) => ({ ...base, t: m.t, phase: m.ph, timer: m.tm, winner: m.w, wins: m.wins, shots: m.sh, fx: m.fx,
+    tanks: base.tanks.map((b, i) => { const t = { ...b }; DYN.forEach((f, j) => { t[f] = m.k[i][j]; }); t.lastLob = !!t.lastLob; return t; }) });
+  // Cliente: guarda las últimas fotos con la hora del anfitrión y pinta a los demás un poco en el pasado, siempre entre dos fotos.
+  // El margen se adapta a lo irregular que llegue la red (jitter): así no hay tirones aunque las fotos lleguen a destiempo.
+  let base = null, clock = null, jitter = 0.02;
+  function onSnapshot(m) {
+    const s = unpack(m, base), off = performance.now() / 1000 - s.t;
+    if (clock === null || off < clock) clock = off; else clock += (off - clock) * 0.01;   // reloj del anfitrión (el paquete más rápido manda)
+    jitter += (Math.min(0.5, off - clock) - jitter) * 0.05;
+    state = s; snaps.push(s); if (snaps.length > 30) snaps.shift();
+  }
+  function view() {
     let v = state;
-    if (snaps.length === 2) {
-      const [a, b] = snaps, k = clamp((performance.now() - b.at) / Math.max(1, b.at - a.at), 0, 1);
-      const L = (x, y) => x + (y - x) * k, A = (x, y) => x + angDiff(y, x) * k;
-      v = { ...b.s,
-        tanks: b.s.tanks.map(tb => { const ta = a.s.tanks[tb.id]; return ta ? { ...tb, x: L(ta.x, tb.x), y: L(ta.y, tb.y), aim: A(ta.aim, tb.aim), hull: A(ta.hull, tb.hull), pitch: L(ta.pitch, tb.pitch) } : tb; }),
-        shots: b.s.shots.map(pb => { const pa = a.s.shots.find(p => p.id === pb.id); return pa ? { ...pb, x: L(pa.x, pb.x), y: L(pa.y, pb.y), z: L(pa.z || 0, pb.z || 0) } : pb; }) };
+    const delay = clamp(0.04 + 2 * jitter, 0.04, 0.3), T = performance.now() / 1000 - clock - delay;
+    let i = snaps.length - 1; while (i > 0 && snaps[i - 1].t > T) i--;
+    const a = snaps[i - 1], b = snaps[i];
+    if (a && b && b.t > a.t) {
+      const k = clamp((T - a.t) / (b.t - a.t), 0, 1.25);   // un poco más allá de la última foto: se extrapola, sin pasarse
+      const L = (x, y) => x + (y - x) * k, A = (x, y) => x + angDiff(y, x) * k, kb = Math.min(1, k);
+      v = { ...b, tanks: b.tanks.map(tb => { const ta = a.tanks[tb.id]; return ta && !tb.dead ? { ...tb, x: L(ta.x, tb.x), y: L(ta.y, tb.y), aim: A(ta.aim, tb.aim), hull: A(ta.hull, tb.hull), pitch: ta.pitch + (tb.pitch - ta.pitch) * kb } : tb; }),
+        shots: b.shots.map(pb => { const pa = a.shots.find(p => p.id === pb.id); return pa ? { ...pb, x: L(pa.x, pb.x), y: L(pa.y, pb.y), z: L(pa.z || 0, pb.z || 0) } : pb; }) };
     }
     const own = ['cd', 'stun', 'windup', 'pitch', 'lastLob'].reduce((o, k) => (o[k] = mine[k], o), pose(mine));
     v = { ...v, tanks: v.tanks.map(t => t.id === localId ? { ...t, ...own } : t),   // mi tanque y mis balas: siempre la versión local
@@ -1210,7 +1233,7 @@ const Game = (() => {
       Object.assign(t, { x: p.x, y: p.y, aim: p.aim, hull: p.hull });
   });
   bus.on('left', id => { const i = roster.findIndex(p => p.id === id); if (i > 0) delete remote[i]; });
-  bus.on('state', s => { if (mode !== 'client') return; state = s; snaps = [...snaps, { s, at: performance.now() }].slice(-2); });
+  bus.on('state', m => { if (mode === 'client' && base && m && m.k && m.k.length === base.tanks.length) onSnapshot(m); });
   bus.on('closed', () => { if (mode === 'client') { menu(); Online.status('El anfitrión ha cerrado la partida.', true); } });
   function preview({ bots, map, level }) { const t = state ? state.t : 0; loadMap(map, level, bots + 1); state = State.create(bots, 'menu'); state.t = t; controllers = {}; }   // fondo del menú
   let lastOpts;
@@ -1247,7 +1270,7 @@ const Game = (() => {
       const intents = {};
       for (const id in controllers) intents[id] = controllers[id](state, +id);
       Sim.step(state, intents, CFG.STEP);
-      if (mode === 'host' && tick % 2 === 0) Net.sendState(state);                                  // 30 Hz
+      if (mode === 'host' && tick % 2 === 0) Net.sendState(pack(state));                                  // 30 Hz
     }
     Render(mode === 'client' ? view() : state, localId);
     requestAnimationFrame(frame);
