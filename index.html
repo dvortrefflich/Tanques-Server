@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Tanques 3D</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <style>
@@ -11,7 +11,20 @@
   #view canvas{display:block}
   #overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;pointer-events:none}
   #big{font:900 clamp(48px,9vw,110px) system-ui;color:#fff;text-shadow:0 4px 0 #0006,0 0 30px #0008;letter-spacing:2px}
-  #overBtns{pointer-events:auto}#overBtns[hidden]{display:none}
+  #overBtns{pointer-events:auto;align-items:center}#overBtns[hidden]{display:none}
+  #overlay.spec{justify-content:flex-end;padding-bottom:22px}#overlay.spec #big{font-size:clamp(40px,6vw,72px)}
+  #board{pointer-events:none;background:#0b1a2ae6;border-radius:14px;padding:10px 16px;min-width:min(360px,90%);box-shadow:0 8px 30px #0008}
+  #board.cover{position:absolute;inset:6% 12%;display:flex;align-items:flex-start;justify-content:center;padding-top:24px}
+  #board table{border-collapse:collapse;color:#fff;font:600 17px system-ui;width:100%;max-width:520px}
+  #board th{font-size:13px;opacity:.7;text-align:left;padding:4px 10px;border-bottom:1px solid #ffffff30}
+  #board td{padding:7px 10px}#board td:last-child,#board th:last-child{text-align:right;font-variant-numeric:tabular-nums}
+  #board td:nth-child(2){display:flex;align-items:center;gap:8px}#board .chip{width:16px;height:16px;flex:none}
+  #board tr.me{background:#2f7de155}#board tr.out{opacity:.45}#board small{opacity:.7}
+  #tabBtn{position:absolute;top:10px;right:12px;width:46px;height:46px;border-radius:12px;border:0;background:#0b1a2a99;font-size:22px}
+  #sub{font:800 22px system-ui;color:#fff;text-shadow:0 2px 6px #000a;margin-top:-10px}
+  #overBtns:not([data-over=true]) #restart, #overBtns:not([data-over=true]) #waitHost{display:none}
+  body[data-role=client] #restart, body:not([data-role=client]) #waitHost{display:none}
+  #waitHost{color:#fff;flex-basis:100%;text-align:center}
   .row{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
   .btn{font:800 20px system-ui;padding:12px 30px;border-radius:12px;border:0;cursor:pointer;color:#fff;transition:transform .12s,filter .12s}
   .btn:hover{filter:brightness(1.12);transform:translateY(-2px)}.btn:active{transform:translateY(1px)}
@@ -36,6 +49,7 @@
   .card:disabled{opacity:.45;cursor:not-allowed}
   .counts{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
   .count{width:56px;height:56px;border-radius:12px;border:2px solid #ffffff40;background:#ffffff14;color:#fff;font:800 24px system-ui;cursor:pointer}
+  .count small{display:block;font:600 10px system-ui;opacity:.8}
   .count[aria-checked=true]{background:#2f7de1;border-color:#fff;transform:scale(1.08)}
   #menu h3{margin:6px 0 -6px;font:700 18px system-ui;color:#fff;opacity:.9}
   .size{width:auto;min-width:110px;padding:0 14px;display:flex;flex-direction:column;justify-content:center;height:62px;line-height:1.1}
@@ -61,6 +75,29 @@
   .plist .chip{width:20px;height:20px;flex:none}
   .chip{width:26px;height:26px;border-radius:7px;box-shadow:0 3px 0 #0005;animation:in .2s}
   #hud{position:absolute;left:14px;top:10px;font:bold 20px system-ui;color:#fff;text-shadow:0 2px 4px #000a;white-space:pre}
+  #touch,#rotate{display:none}
+  body.touch{margin:0;height:100dvh;overflow:hidden;overscroll-behavior:none}
+  body.touch #view{width:100vw;height:100dvh;margin:0;border-radius:0}
+  body.touch #help, body.touch .kbd{display:none}
+  body.touch #touch{display:block;position:absolute;inset:0;touch-action:none;user-select:none;-webkit-user-select:none}
+  body:not(.playing) #touch{display:none}
+  #stick{position:absolute;left:100px;top:calc(100% - 100px);width:110px;height:110px;margin:-55px 0 0 -55px;border-radius:50%;background:#ffffff22;box-shadow:inset 0 0 0 3px #ffffff55;opacity:.5;pointer-events:none}
+  #stick.on{opacity:1}
+  #knob{position:absolute;left:30px;top:30px;width:50px;height:50px;border-radius:50%;background:#ffffffcc}
+  .tbtns{position:absolute;right:18px;bottom:22px;display:flex;gap:14px;align-items:flex-end}
+  .tbtns button{width:78px;height:78px;border-radius:50%;border:0;font:800 13px system-ui;color:#fff;background:#2f7de1cc;box-shadow:0 4px 0 #1b4f95}
+  .tbtns [data-btn=lob]{background:#d94040cc;box-shadow:0 4px 0 #8c2626;margin-bottom:40px}
+  .tbtns button.on{transform:scale(.92)}
+  @media (orientation:portrait){body.touch #rotate{display:flex;position:fixed;inset:0;z-index:9;background:#1d2327;color:#fff;font:800 24px system-ui;align-items:center;justify-content:center;text-align:center;padding:20px}}
+  @media (max-height:520px){
+    #board table{font-size:14px}#board td{padding:3px 8px}
+    #menu{overflow:auto}#menu section{gap:10px;padding:10px;margin:auto}
+    #menu h1{font-size:52px}#menu h2{font-size:24px}#menu h3{font-size:15px}.sub{font-size:14px}
+    .card{padding:12px;width:190px}.card b{font-size:19px}.big{font-size:22px;padding:10px 36px}.btn{font-size:17px;padding:9px 22px}
+    .count{width:42px;height:42px;font-size:18px}.size{height:46px;min-width:86px}
+    #tankPreview{width:174px;height:110px}.swatch{width:32px;height:32px}.field input{font-size:16px;padding:7px 10px}
+    #big{font-size:56px}.rlist{max-height:170px}
+  }
   #help{margin:10px;opacity:.85;text-align:center;line-height:1.7}
   kbd{background:#333b40;border:1px solid #556;border-radius:4px;padding:1px 6px}
 </style>
@@ -68,14 +105,19 @@
 <body>
 <div id="view">
   <div id="hud"></div>
+  <div id="touch"><div id="stick"><div id="knob"></div></div>
+    <button id="tabBtn" aria-label="Ranking">🏆</button><div class="tbtns"><button data-btn="lob">Parábola</button><button data-btn="fire">Recto</button></div></div>
   <div id="overlay"><div id="big"></div>
-    <div id="overBtns" class="row" hidden><button class="btn primary" id="restart">Restart</button><button class="btn ghost" id="toMenu">Menú</button></div>
+    <div id="sub"></div>
+    <div id="board" hidden></div>
+    <div id="overBtns" class="row" hidden><button class="btn primary" id="restart">Rematch</button><button class="btn ghost" id="toMenu">Exit</button>
+      <p class="hint" id="waitHost">Esperando a que el anfitrión elija…</p></div>
   </div>
   <div id="menu">
     <section data-screen="start">
       <h1>TANQUES</h1><p class="sub">Arena de todos contra todos</p>
       <button class="btn primary big pulse" data-go="mode">START</button>
-      <p class="hint">o pulsa <kbd>Enter</kbd></p>
+      <p class="hint kbd">o pulsa <kbd>Enter</kbd></p>
     </section>
     <section data-screen="mode" hidden>
       <h2>Elige modo</h2>
@@ -92,8 +134,10 @@
       <div class="chips" id="chips"></div>
       <h3>Tamaño del mapa</h3>
       <div class="counts" id="sizes" role="radiogroup" aria-label="Tamaño del mapa"></div>
+      <h3>Obstáculos</h3>
+      <div class="counts" id="levels" role="radiogroup" aria-label="Nivel de obstáculos"></div>
       <div class="row"><button class="btn ghost" data-go="mode">← Atrás</button><button class="btn primary" id="play">Jugar</button></div>
-      <p class="hint"><kbd>←</kbd><kbd>→</kbd> rivales · <kbd>↑</kbd><kbd>↓</kbd> mapa · <kbd>Enter</kbd> jugar · <kbd>Esc</kbd> atrás</p>
+      <p class="hint kbd"><kbd>←</kbd><kbd>→</kbd> rivales · <kbd>↑</kbd><kbd>↓</kbd> mapa · <kbd>Enter</kbd> jugar · <kbd>Esc</kbd> atrás</p>
     </section>
     <section data-screen="profile" hidden>
       <h2>Multiplayer</h2>
@@ -116,6 +160,8 @@
       <label class="field"><span>Nombre:</span><input id="rname" maxlength="24" autocomplete="off" spellcheck="false"></label>
       <h3>Tamaño del mapa</h3>
       <div class="counts" id="rsizes" role="radiogroup" aria-label="Tamaño del mapa"></div>
+      <h3>Obstáculos</h3>
+      <div class="counts" id="rlevels" role="radiogroup" aria-label="Nivel de obstáculos"></div>
       <div class="row"><button class="btn ghost" data-go="online">← Atrás</button><button class="btn primary" id="createBtn">Crear</button></div>
     </section>
     <section data-screen="join" hidden>
@@ -131,6 +177,7 @@
     </section>
   </div>
 </div>
+<div id="rotate">Gira el móvil para jugar ↻</div>
 <div id="help">
   <kbd>W</kbd><kbd>S</kbd> adelante / atrás · <kbd>A</kbd><kbd>D</kbd> desplazarse a los lados · <kbd>O</kbd><kbd>P</kbd> girar torreta<br>
   <kbd>Espacio</kbd> disparo recto (lo paran los muros) · <kbd>L</kbd> disparo en parábola (pasa por encima de los muros y cae en el círculo rojo)<br>Tras cada disparo: 2,5 s de recarga y 1 s sin poder moverte · Cada tanque aguanta 3 impactos
@@ -149,23 +196,49 @@ const CFG = {
 CFG.lob.angle = Math.atan(4 * CFG.lob.peak / CFG.lob.range);   // ángulo de salida de la parábola
 
 // ===== MAP: nivel como datos (fácil de cambiar o añadir otros) =====
-// Solo se define un cuarto del mapa (arriba-izquierda); se refleja en X e Y para que sea simétrico.
-const mirror4 = ([x, y, w, h]) => [[x, y, w, h], [CFG.W - x - w, y, w, h], [x, CFG.H - y - h, w, h], [CFG.W - x - w, CFG.H - y - h, w, h]];
-const uniq = list => [...new Map(list.map(r => [r.join(), r])).values()];
-// Mapas cuadrados: size = lado; quad = muros del cuarto superior izquierdo [x, y, w, h].
+// Mapas circulares. Los obstáculos se generan: rejilla de huecos posibles en un cuarto del mapa (con un pequeño
+// desplazamiento fijo, igual en todos los ordenadores), reflejada en X e Y. Para cada nivel se eligen grupos que
+// queden lo más separados posible entre sí (muestreo del punto más lejano), así siempre cubren todo el mapa.
 const MAPS = {
-  S: { name: 'Pequeño', size: 560,  quad: [[110, 130, 70, 22], [90, 250, 22, 60]] },
-  M: { name: 'Mediano', size: 760,  quad: [[140, 150, 90, 22], [290, 90, 22, 80], [70, 340, 70, 22]] },
-  L: { name: 'Grande',  size: 1000, quad: [[160, 170, 110, 22], [160, 170, 22, 90], [380, 110, 22, 90], [90, 420, 90, 22], [470, 470, 60, 60]] },
+  S: { name: 'Pequeño', r: 280, groups: 5 },    // groups: grupos de 4 obstáculos en el nivel 5 (100 %)
+  M: { name: 'Mediano', r: 380, groups: 7 },
+  L: { name: 'Grande',  r: 500, groups: 10 },
 };
-const MAP = { key: 'S', walls: [], spawns: [] };
-function loadMap(key) {   // cambia el mapa activo (CFG.W/H, muros y puntos de salida)
-  const m = MAPS[key], S = m.size, c = S / 2, e = 60, mid = 40;
-  CFG.W = CFG.H = S;
-  Object.assign(MAP, { key, walls: uniq(m.quad.flatMap(mirror4)),
-    spawns: [[e, S - e], [S - e, e], [S - e, S - e], [e, e], [c, mid], [c, S - mid], [mid, c], [S - mid, c]]   // id = índice; 0 = jugador
-      .map(([x, y]) => ({ x, y })) });
+const MAX_TANKS = 8, SPAWN_MARGIN = 50, CELL = 45, RIM_GAP = 55, SPAWN_CLEAR = 60;
+const MAP = { key: 'S', walls: [] };
+const LEVELS = [0, 1, 2, 3, 4, 5];   // obstáculos: nivel 5 = 100 %, 0 = ninguno, cada nivel = 20 %
+const hash01 = (i, j) => { let h = Math.imul(i * 374761393 + j * 668265263, 1274126177) >>> 0; h = Math.imul(h ^ h >>> 15, 2246822519) >>> 0; return (h ^ h >>> 13) % 10000 / 10000; };
+function genWalls(R, groups, nTanks) {
+  const cand = [];
+  for (let i = 0; (i + 0.5) * CELL < R; i++) for (let j = 0; (j + 0.5) * CELL < R; j++) {
+    const cx = (i + 0.5) * CELL + (hash01(i, j) - 0.5) * 16, cy = (j + 0.5) * CELL + (hash01(j + 9, i + 4) - 0.5) * 16;
+    const k = hash01(i + 21, j + 13), [w, h] = k < 0.5 ? [26, 26] : k < 0.75 ? [48, 16] : [16, 48];   // bloque o barrita
+    if (cx < 40 || cy < 40 || Math.hypot(cx, cy) + Math.max(w, h) / 2 > R - RIM_GAP) continue;   // lejos de los ejes: 4 copias separadas
+    const copies = [[cx, cy], [-cx, cy], [cx, -cy], [-cx, -cy]];
+    const spawns = spawnPoints(nTanks).map(p => [p.x - R, p.y - R]);   // no tapar ninguna salida
+    if (copies.some(([x, y]) => spawns.some(([sx, sy]) => Math.hypot(x - sx, y - sy) < SPAWN_CLEAR + Math.max(w, h) / 2))) continue;
+    cand.push({ cx, cy, w, h, copies });
+  }
+  const picked = [], minDist = c => Math.min(...picked.flatMap(p => p.copies.flatMap(([x, y]) => c.copies.map(([a, b]) => Math.hypot(a - x, b - y)))));
+  while (picked.length < groups && cand.length) {
+    let bi = 0, bv = -Infinity;
+    cand.forEach((c, i) => { const v = picked.length ? minDist(c) : -Math.abs(Math.hypot(c.cx, c.cy) - R * 0.55) - Math.abs(c.cx - c.cy) / R; if (v > bv) { bv = v; bi = i; } });
+    picked.push(cand.splice(bi, 1)[0]);
+  }
+  return picked.flatMap(p => p.copies.map(([x, y]) => [R + x - p.w / 2, R + y - p.h / 2, p.w, p.h]));
 }
+function loadMap(key, level = 5, nTanks = 4) {   // cambia el mapa activo (CFG.W/H = diámetro, obstáculos)
+  const m = MAPS[key];
+  CFG.W = CFG.H = 2 * m.r; CFG.R = m.r;
+  const groups = level ? Math.max(1, Math.round(m.groups * level / 5)) : 0;
+  Object.assign(MAP, { key, level, id: `${key}${level}-${nTanks}`, walls: genWalls(m.r, groups, nTanks) });
+}
+// n salidas repartidas en un círculo con ángulos iguales (el jugador 0 abajo): nadie tiene ventaja de posición
+const spawnPoints = n => Array.from({ length: n }, (_, i) => {
+  const a = Math.PI / 2 + 2 * Math.PI * i / n, d = CFG.R - SPAWN_MARGIN;
+  return { x: CFG.R + Math.cos(a) * d, y: CFG.R + Math.sin(a) * d };
+});
+const inArena = (x, y, r = 0) => dist2(x, y, CFG.R, CFG.R) <= (CFG.R - r) ** 2;
 loadMap('S');
 
 // ===== UTIL =====
@@ -174,6 +247,13 @@ const dist2 = (ax, ay, bx, by) => (ax - bx) ** 2 + (ay - by) ** 2;
 const circleRect = (x, y, r, [rx, ry, rw, rh]) => dist2(x, y, clamp(x, rx, rx + rw), clamp(y, ry, ry + rh)) < r * r;
 const hitsWall = (x, y, r) => MAP.walls.some(w => circleRect(x, y, r, w));
 const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+// Fila de botones de opción (rivales, tamaño, obstáculos…): pinta y marca la elegida
+function radioRow(el, items, label, onPick) {
+  el.innerHTML = items.map(v => `<button class="count" role="radio" data-v="${v}">${label(v)}</button>`).join('');
+  el.onclick = e => { const b = e.target.closest('[data-v]'); if (b) onPick(b.dataset.v); };
+  return v => { for (const b of el.children) b.setAttribute('aria-checked', b.dataset.v === String(v)); };
+}
+const levelLabel = v => `${v}<small>${v * 20}%</small>`;
 const clearLine = (ax, ay, bx, by, r) => { // ¿línea libre de muros?
   const n = Math.ceil(Math.hypot(bx - ax, by - ay) / 8);
   for (let i = 1; i < n; i++) if (hitsWall(ax + (bx - ax) * i / n, ay + (by - ay) * i / n, r)) return false;
@@ -181,9 +261,13 @@ const clearLine = (ax, ay, bx, by, r) => { // ¿línea libre de muros?
 };
 
 // ===== STATE: objetos planos y serializables (listo para red) =====
+const BOT_NAMES = ['Cobre', 'Trueno', 'Bruma', 'Orión', 'Pimienta', 'Chispa', 'Bombón'];
+const myName = () => { try { return JSON.parse(localStorage.getItem('tanques.me')).name || 'Tú'; } catch { return 'Tú'; } };
 const State = {
-  create(bots = 3, phase = 'countdown', roster = []) {   // roster: [{name, color}] opcional por id
-    return { t: 0, nextId: 1, map: MAP.key, tanks: MAP.spawns.slice(0, bots + 1).map((s, i) => ({ ...State.tank(i, s), ...roster[i] && { name: roster[i].name, color: roster[i].color } })), shots: [], fx: [], score: {},
+  create(bots = 3, phase = 'countdown', roster = [], wins = {}) {   // roster: [{name, color}] opcional por id
+    const name = i => (roster[i] && roster[i].name) || (i ? BOT_NAMES[(i - 1) % BOT_NAMES.length] : myName());
+    return { t: 0, nextId: 1, map: MAP.key, level: MAP.level, wins: { ...wins },
+             tanks: spawnPoints(bots + 1).map((s, i) => ({ ...State.tank(i, s), name: name(i), ...roster[i] && roster[i].color && { color: roster[i].color } })), shots: [], fx: [], score: {},
              phase, timer: CFG.countdown, winner: null };   // phase: menu | countdown | play | over
   },
   tank(id, s) {
@@ -197,15 +281,55 @@ const State = {
 const emptyIntent = () => ({ mx: 0, my: 0, turn: 0, fire: false, lob: false });
 const Keyboard = (() => {
   const down = new Set(), taps = new Set();   // taps: toques muy cortos que no deben perderse
-  const GAME_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyO', 'KeyP', 'KeyL', 'Space'];
+  const GAME_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyO', 'KeyP', 'KeyL', 'Space', 'Tab'];
   addEventListener('keydown', e => { if (GAME_KEYS.includes(e.code) && !['BUTTON', 'INPUT'].includes(document.activeElement.tagName)) e.preventDefault(); down.add(e.code); taps.add(e.code); });
   addEventListener('keyup', e => down.delete(e.code));
   addEventListener('blur', () => down.clear());
   const k = c => down.has(c) ? 1 : 0;
   const tap = c => { const t = down.has(c) || taps.has(c); taps.delete(c); return t; };
-  return { intent: () => ({ mx: k('KeyD') - k('KeyA'), my: k('KeyS') - k('KeyW'), turn: k('KeyP') - k('KeyO'),
+  return { board: () => down.has('Tab'), intent: () => ({ mx: k('KeyD') - k('KeyA'), my: k('KeyS') - k('KeyW'), turn: k('KeyP') - k('KeyO'),
                             fire: tap('Space'), lob: tap('KeyL') }) };
 })();
+
+// ===== TOUCH: controles para móvil (joystick a la izquierda, arrastrar a la derecha para girar, 2 botones) =====
+const Touch = (() => {
+  const on = matchMedia('(pointer: coarse)').matches;
+  if (!on) return { on, intent: emptyIntent, board: () => false };
+  document.body.classList.add('touch');
+  const $ = id => document.getElementById(id), layer = $('touch'), base = $('stick'), knob = $('knob'), R = 50;
+  let move = null, aim = null, mx = 0, my = 0, turn = 0;
+  const taps = new Set(), dz = v => Math.abs(v) < 0.25 ? 0 : v;
+  layer.addEventListener('pointerdown', e => {
+    const b = e.target.closest('[data-btn]');
+    if (b) { taps.add(b.dataset.btn); b.classList.add('on'); return; }
+    if (e.clientX < innerWidth / 2 && !move) {   // joystick flotante: aparece donde pones el dedo
+      move = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      base.style.left = e.clientX + 'px'; base.style.top = e.clientY + 'px'; base.classList.add('on');
+    } else if (!aim) aim = { id: e.pointerId, x: e.clientX };
+  });
+  layer.addEventListener('pointermove', e => {
+    if (move && e.pointerId === move.id) {
+      let dx = e.clientX - move.x, dy = e.clientY - move.y; const d = Math.hypot(dx, dy);
+      if (d > R) { dx *= R / d; dy *= R / d; }
+      mx = dx / R; my = dy / R; knob.style.transform = `translate(${dx}px,${dy}px)`;
+    } else if (aim && e.pointerId === aim.id) turn = clamp((e.clientX - aim.x) / 60, -1, 1);
+  });
+  const end = e => {
+    if (move && e.pointerId === move.id) { move = null; mx = my = 0; knob.style.transform = ''; base.classList.remove('on'); base.style.left = base.style.top = ''; }
+    if (aim && e.pointerId === aim.id) { aim = null; turn = 0; }
+    document.querySelectorAll('[data-btn].on').forEach(b => b.classList.remove('on'));
+  };
+  layer.addEventListener('pointerup', end); layer.addEventListener('pointercancel', end);
+  let board = false;
+  $('tabBtn').addEventListener('pointerdown', e => { e.stopPropagation(); board = true; });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) $('tabBtn').addEventListener(ev, () => { board = false; });
+  return { on, board: () => board, intent() { const f = taps.has('fire'), l = taps.has('lob'); taps.clear();
+    return { mx: dz(mx), my: dz(my), turn: Math.abs(turn) < 0.15 ? 0 : turn, fire: f, lob: l }; } };
+})();
+const Input = { intent() {   // teclado + táctil combinados
+  const k = Keyboard.intent(), t = Touch.intent();
+  return { mx: clamp(k.mx + t.mx, -1, 1), my: clamp(k.my + t.my, -1, 1), turn: clamp(k.turn + t.turn, -1, 1), fire: k.fire || t.fire, lob: k.lob || t.lob };
+} };
 
 // ===== BOTS: IA = otro controlador que produce intenciones (todos contra todos) =====
 const Bot = () => {
@@ -223,9 +347,13 @@ const Bot = () => {
     I.my = d > want + 25 ? -1 : d < want - 25 ? 1 : 0;
     if (s.t > mem.switchAt) { mem.strafe *= -1; mem.switchAt = s.t + 1.5 + Math.random() * 2; mem.err = (Math.random() - 0.5) * 0.3; }
     I.mx = los || s.t < mem.detourUntil ? mem.strafe : 0;
+    if (s.t < (mem.backUntil || 0)) I.my = 1;
     const busy = me.stun > 0 || me.windup > 0;
     if (!busy && (I.mx || I.my) && dist2(me.x, me.y, mem.lx, mem.ly) < 0.05) {      // atascado: rodear
-      if ((mem.stuck += CFG.STEP) > 0.4) { mem.strafe *= -1; mem.detourUntil = s.t + 1.2; mem.stuck = 0; }
+      if ((mem.stuck += CFG.STEP) > 0.4) {   // atascado: rodear; si también se atasca rodeando, cambia de lado
+        if (s.t < mem.detourUntil) { mem.strafe *= -1; mem.backUntil = s.t + 0.8; }   // encajado: marcha atrás
+        mem.detourUntil = s.t + 2; mem.switchAt = s.t + 2; mem.stuck = 0;
+      }
     } else mem.stuck = 0;
     mem.lx = me.x; mem.ly = me.y;
     if (Math.abs(diff) < 0.08 && me.cd === 0 && Math.random() < 0.04) {             // pequeño tiempo de reacción
@@ -244,7 +372,11 @@ const Weapons = {
     Weapons.afterFire(t);
   },
   afterFire(t) { t.cd = CFG.fire.cd; t.stun = CFG.fire.stun; },
-  lobTarget: t => [clamp(t.x + Math.cos(t.aim) * CFG.lob.range, 0, CFG.W), clamp(t.y + Math.sin(t.aim) * CFG.lob.range, 0, CFG.H)],
+  lobTarget: t => {   // donde cae la parábola, sin salirse del círculo
+    let x = t.x + Math.cos(t.aim) * CFG.lob.range - CFG.R, y = t.y + Math.sin(t.aim) * CFG.lob.range - CFG.R;
+    const d = Math.hypot(x, y), max = CFG.R - 10; if (d > max) { x *= max / d; y *= max / d; }
+    return [CFG.R + x, CFG.R + y];
+  },
   fireLob(s, t) {
     const [tx, ty] = Weapons.lobTarget(t);
     const L = CFG.tank.barrel * Math.cos(CFG.lob.angle), x0 = t.x + Math.cos(t.aim) * L, y0 = t.y + Math.sin(t.aim) * L;
@@ -256,7 +388,7 @@ const Weapons = {
     if (t.dead || s.phase === 'over') return;
     t.hp -= dmg;
     if (t.hp <= 0) {
-      t.dead = 1; s.fx.push({ kind: 'boom', x: t.x, y: t.y, r: 40, age: 0, life: 0.6 });
+      t.dead = 1; t.deadAt = s.t; s.fx.push({ kind: 'boom', x: t.x, y: t.y, r: 40, age: 0, life: 0.6 });
       const killer = s.tanks.find(k => k.id === by);
       if (killer && killer.id !== t.id) s.score[killer.team] = (s.score[killer.team] || 0) + 1;
     }
@@ -278,9 +410,13 @@ const Sim = {
       s.timer += dt;
       for (const t of s.tanks) Sim.tank(s, t, { ...emptyIntent(), ...intents[t.id] }, dt);
       const alive = s.tanks.filter(t => !t.dead);
-      if (alive.length <= 1) Object.assign(s, { phase: 'over', winner: alive[0] ? alive[0].id : null });
+      if (alive.length <= 1) {
+        Object.assign(s, { phase: 'over', winner: alive[0] ? alive[0].id : null });
+        if (alive[0]) s.wins[alive[0].id] = (s.wins[alive[0].id] || 0) + 1;   // ranking de la serie de partidas
+      }
     }
     for (const p of s.shots) (p.kind === 'shot' ? Sim.shot : Sim.lob)(s, p, dt);
+    Sim.collideShots(s);
     s.shots = s.shots.filter(p => !p.gone);
     for (const f of s.fx) f.age += dt;
     s.fx = s.fx.filter(f => f.age < f.life);
@@ -309,15 +445,23 @@ const Sim = {
     }
     t.aim += I.turn * CFG.tank.turnSpeed * dt;
   },
+  collideShots(s) {   // dos balas que se tocan explotan (las de parábola solo cerca del suelo)
+    const L = s.shots.filter(p => !p.gone), d = (2 * CFG.shot.r) ** 2;
+    for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) {
+      const a = L[i], b = L[j];
+      if (a.gone || b.gone || Math.abs((a.z || 0) - (b.z || 0)) > 2 * CFG.shot.r || dist2(a.x, a.y, b.x, b.y) > d) continue;
+      a.gone = b.gone = true; s.fx.push({ kind: 'boom', x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, r: 26, age: 0, life: 0.35 });
+    }
+  },
   move(s, t, axis, d, r) { // eje a eje para deslizar por las paredes
     if (!d) return;
     const old = t[axis];
-    t[axis] = clamp(old + d, r, (axis === 'x' ? CFG.W : CFG.H) - r);
-    if (hitsWall(t.x, t.y, r) || s.tanks.some(o => o.id !== t.id && !o.dead && dist2(t.x, t.y, o.x, o.y) < (2 * r) ** 2)) t[axis] = old;
+    t[axis] = old + d;
+    if (!inArena(t.x, t.y, r) || hitsWall(t.x, t.y, r) || s.tanks.some(o => o.id !== t.id && !o.dead && dist2(t.x, t.y, o.x, o.y) < (2 * r) ** 2)) t[axis] = old;
   },
   shot(s, p, dt) {
     p.x += p.vx * dt; p.y += p.vy * dt;
-    if ((p.life -= dt) <= 0 || p.x < 0 || p.y < 0 || p.x > CFG.W || p.y > CFG.H || hitsWall(p.x, p.y, CFG.shot.r)) {
+    if (!inArena(p.x, p.y) || hitsWall(p.x, p.y, CFG.shot.r)) {
       p.gone = true; s.fx.push({ kind: 'spark', x: p.x, y: p.y, r: 10, age: 0, life: 0.2 }); return;
     }
     const hit = s.tanks.find(t => t.id !== p.owner && !t.dead && dist2(p.x, p.y, t.x, t.y) < (CFG.tank.r + CFG.shot.r) ** 2);
@@ -333,7 +477,7 @@ const Sim = {
 // ===== RENDER 3D (Three.js): solo lee el estado, nunca lo cambia =====
 // Mundo: x del sim -> x 3D, y del sim -> z 3D, altura -> y 3D. Centro de la arena en el origen.
 const Render = (() => {
-  const $ = id => document.getElementById(id), view = $('view'), hud = $('hud'), big = $('big'), overBtns = $('overBtns');
+  const $ = id => document.getElementById(id), view = $('view'), hud = $('hud'), big = $('big'), sub = $('sub'), overlay = $('overlay'), board = $('board'), overBtns = $('overBtns');
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.setPixelRatio(Math.min(2, devicePixelRatio));
@@ -360,11 +504,15 @@ const Render = (() => {
   let level = null, levelKey = null;
   function buildLevel() {   // se reconstruye al cambiar de mapa
     if (level) scene.remove(level);
-    level = new THREE.Group(); levelKey = MAP.key; scene.add(level);
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(CFG.W, CFG.H), mat('#c4a86c'));
+    level = new THREE.Group(); levelKey = MAP.id; scene.add(level);
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(CFG.R, 96), mat('#c4a86c'));
     ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; level.add(ground);
-    for (const [x, y, w, h] of [[-20, -20, CFG.W + 40, 20], [-20, CFG.H, CFG.W + 40, 20], [-20, 0, 20, CFG.H], [CFG.W, 0, 20, CFG.H]])
-      addWall(x, y, w, h, 16, '#9c8a68');
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(CFG.R + 14, CFG.R + 14, 16, 96, 1, true), new THREE.MeshLambertMaterial({ color: '#7d6c4e', side: THREE.DoubleSide }));
+    rim.position.y = 8; rim.receiveShadow = true; level.add(rim);
+    const inner = new THREE.Mesh(new THREE.CylinderGeometry(CFG.R, CFG.R, 16, 96, 1, true), new THREE.MeshLambertMaterial({ color: '#8a7756', side: THREE.BackSide }));
+    inner.position.y = 8; level.add(inner);   // cara que se ve desde dentro de la arena
+    const top = new THREE.Mesh(new THREE.RingGeometry(CFG.R, CFG.R + 14, 96), mat('#9c8a68'));
+    top.rotation.x = -Math.PI / 2; top.position.y = 16; level.add(top);
     for (const [x, y, w, h] of MAP.walls) addWall(x, y, w, h, CFG.wallH, '#8b6b4a');
     const half = CFG.W / 2 + 60;
     Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half }); sun.shadow.camera.updateProjectionMatrix();
@@ -391,14 +539,17 @@ const Render = (() => {
     const x = c.getContext('2d'); x.font = 'bold 40px system-ui'; x.textAlign = 'center'; x.textBaseline = 'middle';
     x.lineWidth = 8; x.strokeStyle = '#000a'; x.strokeText(name, 128, 32); x.fillStyle = '#fff'; x.fillText(name, 128, 32);
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }));
-    s.scale.set(96, 24, 1); s.position.y = 16; return s;
+    s.scale.set(72, 18, 1); s.position.y = 14; return s;
   }
   function makeTank(t) {
     const { g, turret, pivot, paint } = tankModel(tankColor(t));
-    const hpBg = new THREE.Mesh(new THREE.PlaneGeometry(40, 5), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.5 }));
-    const hp = new THREE.Mesh(new THREE.PlaneGeometry(40, 5), new THREE.MeshBasicMaterial({ color: '#5c5' }));
-    const bar = new THREE.Group(); hp.position.z = 0.5; bar.add(hpBg, hp); scene.add(g, bar);
-    return { g, turret, pivot, hp, bar, paint, color: tankColor(t) };
+    const bar = new THREE.Group(), seg = 12, gap = 2, n = CFG.tank.hp;   // un segmento por impacto
+    const segs = Array.from({ length: n }, (_, i) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(seg, 5), new THREE.MeshBasicMaterial({ color: '#5c5', transparent: true }));
+      m.position.x = (i - (n - 1) / 2) * (seg + gap); bar.add(m); return m;
+    });
+    scene.add(g, bar);
+    return { g, turret, pivot, segs, bar, paint, color: tankColor(t) };
   }
   const aimRing = new THREE.Mesh(new THREE.RingGeometry(CFG.lob.splash - 3, CFG.lob.splash, 40),
                                  new THREE.MeshBasicMaterial({ color: '#c22', transparent: true, opacity: 0.8 }));
@@ -421,15 +572,30 @@ const Render = (() => {
     camLook.lerp(new THREE.Vector3(x + c * CAM.ahead, CAM.lookUp, z + n * CAM.ahead), k);
     camera.lookAt(camLook);
   }
+  let boardHtml = '';
+  function drawBoard(s, localId, show, cover) {   // ranking: al acabar, o mientras se mantiene Tab (tapando la pantalla)
+    board.hidden = !show; board.classList.toggle('cover', show && cover);
+    if (!show) return;
+    const esc = v => String(v).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+    const rows = s.tanks.map(t => ({ t, w: (s.wins || {})[t.id] || 0 })).sort((a, b) => b.w - a.w || (a.t.dead ? 1 : 0) - (b.t.dead ? 1 : 0));
+    const html = `<table><thead><tr><th>#</th><th>Jugador</th><th>Wins</th></tr></thead><tbody>${rows.map(({ t, w }, i) =>
+      `<tr class="${t.id === localId ? 'me' : ''} ${t.dead && s.phase !== 'over' ? 'out' : ''}"><td>${i + 1}</td><td><i class="chip" style="background:${tankColor(t)}"></i>${esc(t.name || '')}${t.id === localId ? ' <small>(tú)</small>' : ''}</td><td>${w}</td></tr>`).join('')}</tbody></table>`;
+    if (html !== boardHtml) board.innerHTML = boardHtml = html;
+  }
+  function spectatorCamera() {   // vista aérea de toda la arena
+    const now = performance.now(), k = 1 - Math.exp(-3 * Math.min(0.1, (now - lastT) / 1000)); lastT = now;
+    camera.position.lerp(new THREE.Vector3(0, CFG.R * 2.1, CFG.R * 0.9), k);
+    camLook.lerp(new THREE.Vector3(0, 0, 0), k); camera.lookAt(camLook);
+  }
   function orbitCamera(s) {   // en el menú la cámara gira despacio sobre la arena
     const a = s.t * 0.15, R = CFG.W * 0.85;
     camera.position.set(Math.cos(a) * R, CFG.W * 0.6, Math.sin(a) * R); camLook.set(0, 0, 0); camera.lookAt(camLook);
   }
   function resize() {
-    const w = view.clientWidth, h = Math.min(w * 0.65, innerHeight - 110);   // ventana fija, no depende del mapa
+    const w = view.clientWidth, h = Touch.on ? innerHeight : Math.min(w * 0.65, innerHeight - 110);   // móvil: pantalla completa   // ventana fija, no depende del mapa
     renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
   }
-  new ResizeObserver(resize).observe(view); resize();
+  new ResizeObserver(resize).observe(view); addEventListener('resize', resize); resize();
 
   draw.colors = COLORS;
   draw.preview = canvas => {   // tanque girando en 3/4 para el perfil multiplayer
@@ -443,7 +609,7 @@ const Render = (() => {
   };
   return draw;
   function draw(s, localId) {
-    if (levelKey !== MAP.key) buildLevel();
+    if (levelKey !== MAP.id) buildLevel();
     sync(meshes.tank, s.tanks, makeTank, (m, t) => {
       if (m.color !== tankColor(t)) m.paint(m.color = tankColor(t));
       m.g.visible = m.bar.visible = !t.dead;
@@ -453,9 +619,9 @@ const Render = (() => {
       }
       if (m.label) m.label.visible = t.id !== localId;   // nombre solo de los rivales (solo hay nombres en multiplayer)
       const [x, z] = P(t.x, t.y); m.g.position.set(x, 0, z); m.g.rotation.y = -t.hull; m.turret.rotation.y = t.hull - t.aim; m.pivot.rotation.z = t.pitch;
-      m.bar.position.set(x, 46, z); m.bar.quaternion.copy(camera.quaternion);
-      const k = Math.max(0, t.hp / CFG.tank.hp); m.hp.scale.x = k || 0.001; m.hp.position.x = -20 * (1 - k);
-      m.hp.material.color.set(t.hp > 1 ? '#5c5' : '#e53');
+      m.bar.position.set(x, m.bar.position.y || 46, z); m.bar.quaternion.copy(camera.quaternion);
+      m.segs.forEach((g, i) => { g.material.color.set(i < t.hp ? (t.hp > 1 ? '#5c5' : '#e53') : '#222'); g.material.opacity = i < t.hp ? 1 : 0.45; });
+      const mine = t.id === localId; m.bar.scale.setScalar(mine ? 0.45 : 1); m.bar.position.y = mine ? 38 : 46;   // la tuya, pequeña
     });
     sync(meshes.shot, s.shots, p => { const m = new THREE.Mesh(shotGeo, shotMat); m.castShadow = true; m.scale.setScalar(CFG.shot.r); scene.add(m); return m; },
       (m, p) => { const [x, z] = P(p.x, p.y); m.position.set(x, p.kind === 'shot' ? 20 : 20 + p.z, z); });
@@ -467,33 +633,41 @@ const Render = (() => {
       m.material.color.set(f.kind === 'boom' ? '#ff8c1e' : '#ffe678'); m.material.opacity = 1 - k;
     });
     const me = s.tanks.find(t => t.id === localId), menu = s.phase === 'menu';
-    hud.hidden = menu;
-    if (menu) { aimRing.visible = false; big.textContent = ''; overBtns.hidden = true; orbitCamera(s); renderer.render(scene, camera); return; }
+    hud.hidden = menu; document.body.classList.toggle('playing', !menu && !me.dead && s.phase !== 'over');
+    if (menu) { aimRing.visible = false; big.textContent = sub.textContent = ''; board.hidden = true; overBtns.hidden = true; orbitCamera(s); renderer.render(scene, camera); return; }
     aimRing.visible = !me.dead; aimRing.material.opacity = me.cd ? 0.25 : 0.8;   // dónde caerá la parábola
     { const [x, z] = P(...Weapons.lobTarget(me)); aimRing.position.x = x; aimRing.position.z = z; }
-    followCamera(me);
+    if (me.dead) spectatorCamera(); else followCamera(me);
     hud.textContent = `Vida: ${Math.max(0, me.hp)}   ·   Rivales: ${s.tanks.filter(t => t.id !== localId && !t.dead).length}`;
-    const msg = me.dead ? 'YOU LOSE!' : s.phase === 'over' ? 'YOU WIN!' : s.phase === 'countdown' ? String(Math.ceil(s.timer))
-              : s.timer < 0.8 ? 'GO!' : '';
+    const over = s.phase === 'over', w = over && s.winner != null ? s.tanks[s.winner] : null;
+    let msg = '', note = '';
+    if (over) { msg = s.winner === localId ? 'YOU WIN!' : w ? 'YOU LOSE!' : 'EMPATE'; if (w && s.winner !== localId && w.name) note = `Gana ${w.name}`; }
+    else if (me.dead) { msg = s.t - (me.deadAt || 0) < 2 ? 'YOU LOSE!' : ''; note = 'Modo espectador'; }
+    else msg = s.phase === 'countdown' ? String(Math.ceil(s.timer)) : s.timer < 0.8 ? 'GO!' : '';
     if (big.textContent !== msg) big.textContent = msg;
-    overBtns.hidden = !(me.dead || s.phase === 'over');
+    if (sub.textContent !== note) sub.textContent = note;
+    drawBoard(s, localId, over || Keyboard.board() || Touch.board(), !over);
+    overBtns.hidden = !(me.dead || over); overBtns.dataset.over = over;
+    overlay.classList.toggle('spec', !!me.dead && !over);   // espectador: botones abajo para no tapar la vista
     renderer.render(scene, camera);
   };
 })();
 
 // ===== MENU: pantallas START -> modo -> número de rivales =====
 const Menu = (() => {
-  const $ = id => document.getElementById(id), root = $('menu'), MAX_BOTS = MAP.spawns.length - 1;
+  const $ = id => document.getElementById(id), root = $('menu'), MAX_BOTS = MAX_TANKS - 1;
   const screens = [...root.querySelectorAll('section')];
   const SIZES = Object.keys(MAPS);
-  let current = 'start', bots = 3, size = 'S', onPlay = () => {}, onPreview = () => {};
+  let current = 'start', bots = 3, size = 'S', level = 5, onPlay = () => {}, onPreview = () => {};
+  try { const l = localStorage.getItem('tanques.level'); if (l !== null) level = clamp(+l, 0, 5); } catch {}
+  const markLevel = radioRow($('levels'), LEVELS, levelLabel, v => { level = +v; markLevel(level); onPreview(opts()); });
   try { bots = clamp(+localStorage.getItem('tanques.bots') || 3, 1, MAX_BOTS); size = MAPS[localStorage.getItem('tanques.map')] ? localStorage.getItem('tanques.map') : 'S'; } catch {}
   function setSize(k) {
     size = k;
     for (const b of $('sizes').children) b.setAttribute('aria-checked', b.dataset.k === k);
     onPreview(opts());
   }
-  const opts = () => ({ bots, map: size });
+  const opts = () => ({ bots, map: size, level });
   $('sizes').innerHTML = SIZES.map(k => `<button class="count size" role="radio" data-k="${k}">${k}<small>${MAPS[k].name}</small></button>`).join('');
   $('sizes').onclick = e => { const b = e.target.closest('[data-k]'); if (b) setSize(b.dataset.k); };
   const BACK = { mode: 'start', bots: 'mode', profile: 'mode', online: 'profile', create: 'online', join: 'online', lobby: 'online' };
@@ -515,10 +689,10 @@ const Menu = (() => {
   $('counts').innerHTML = Array.from({ length: MAX_BOTS }, (_, i) =>
     `<button class="count" role="radio" data-n="${i + 1}">${i + 1}</button>`).join('');
   $('counts').onclick = e => e.target.dataset.n && setBots(+e.target.dataset.n);
-  setSize(size);
+  setSize(size); markLevel(level);
   root.onclick = e => { const g = e.target.closest('[data-go]'); if (g) go(g.dataset.go); };
   function play() {
-    try { localStorage.setItem('tanques.bots', bots); localStorage.setItem('tanques.map', size); } catch {}
+    try { localStorage.setItem('tanques.bots', bots); localStorage.setItem('tanques.map', size); localStorage.setItem('tanques.level', level); } catch {}
     root.hidden = true; document.activeElement.blur(); onPlay(opts());
   }
   $('play').onclick = play;
@@ -557,8 +731,8 @@ const DemoNet = (() => {
   return {
     MAX: 8, mode: 'demo', connect: () => Promise.resolve(), sendInput() {}, sendState() {},
     listRooms: () => Promise.resolve(rooms.map(r => ({ ...r, players: [...r.players] }))),
-    createRoom(name, map, me) {
-      room = { id: 'mine', name, map, players: [{ ...me, host: true, you: true }] }; rooms.push(room); emit('room', room);
+    createRoom(name, map, me, level = 5) {
+      room = { id: 'mine', name, map, level, players: [{ ...me, host: true, you: true }] }; rooms.push(room); emit('room', room);
       timer = setInterval(() => { if (room.players.length < 4) { room.players.push(fakePlayer(room.players)); emit('room', room); } }, 2500);
     },
     joinRoom(id, me) {
@@ -567,7 +741,8 @@ const DemoNet = (() => {
       timer = setTimeout(() => this.start(), 6000);   // en la demo el anfitrión falso pulsa GO solo
     },
     leave() { stop(); if (room) { room.players = room.players.filter(p => !p.you); if (room.id === 'mine') rooms.splice(rooms.indexOf(room), 1); } room = null; },
-    start() { stop(); const r = { ...room, players: [...room.players] }; this.leave(); emit('start', r); },
+    start() { stop(); const r = this.last = { ...room, players: [...room.players] }; this.leave(); emit('start', r); },
+    rematch() { if (this.last) emit('start', this.last); },
   };
 })();
 // Cliente real: misma interfaz que DemoNet, hablando con server.js por WebSocket
@@ -596,17 +771,18 @@ const WsNet = url => {
       ws.onclose = () => bus.emit('closed', 'Se ha perdido la conexión con el servidor.');
     }),
     listRooms: () => new Promise(ok => { pendingList = ok; tx({ t: 'list' }); }),
-    createRoom: (name, map, me) => tx({ t: 'create', name, map, me, v: GAME_VERSION }),
+    createRoom: (name, map, me, level) => tx({ t: 'create', name, map, level, me, v: GAME_VERSION }),
     joinRoom: (id, me) => tx({ t: 'join', id, me, v: GAME_VERSION }),
     leave: () => tx({ t: 'leave' }),
     start: () => tx({ t: 'start' }),
+    rematch: () => tx({ t: 'rematch' }),
     sendInput: i => tx({ t: 'input', i }),
     sendState: s => tx({ t: 'state', s }),
   };
 };
 // Dirección del servidor. Vacía = el mismo sitio desde el que se abre el juego (así funciona en Render).
 // Para jugar online abriendo el HTML en local, pon aquí la URL, p. ej. 'wss://tanques.onrender.com'.
-const GAME_VERSION = '3';   // súbelo cuando cambie el protocolo: no se mezclan versiones en una partida
+const GAME_VERSION = '6';   // súbelo cuando cambie el protocolo: no se mezclan versiones en una partida
 const SERVER_URL = 'wss://tanques-server-wbpm.onrender.com';
 const WS_URL = SERVER_URL || (/^https?:$/.test(location.protocol) && !/claude|anthropic|usercontent/.test(location.hostname) ? location.origin.replace(/^http/, 'ws') : '');
 let Net = DemoNet;   // Online.connect() pasa a WsNet si el servidor responde
@@ -646,8 +822,9 @@ const Online = (() => {
   function setRoomMap(k) { roomMap = k; for (const b of $('rsizes').children) b.setAttribute('aria-checked', b.dataset.k === k); }
   $('rsizes').onclick = e => { const b = e.target.closest('[data-k]'); if (b) setRoomMap(b.dataset.k); };
   setRoomMap('S');
+  let roomLevel = 5; const markRoomLevel = radioRow($('rlevels'), LEVELS, levelLabel, v => markRoomLevel(roomLevel = +v)); markRoomLevel(5);
   Menu.onEnter('create', () => { if (!$('rname').value) $('rname').value = `Sala de ${me.name}`; });
-  $('createBtn').onclick = () => { Net.createRoom($('rname').value.trim() || `Sala de ${me.name}`, roomMap, me); Menu.go('lobby'); };
+  $('createBtn').onclick = () => { Net.createRoom($('rname').value.trim() || `Sala de ${me.name}`, roomMap, me, roomLevel); Menu.go('lobby'); };
   // Unirse
   async function refresh() {
     $('roomList').innerHTML = '<p class="hint">Buscando partidas…</p>';
@@ -665,7 +842,7 @@ const Online = (() => {
   bus.on('room', r => {
     isHost = !!r.players[0].you;
     $('lobbyName').textContent = r.name;
-    $('lobbyInfo').textContent = `Mapa ${r.map} (${MAPS[r.map].name}) · ${r.players.length}/${Net.MAX} jugadores`;
+    $('lobbyInfo').textContent = `Mapa ${r.map} (${MAPS[r.map].name}) · Obstáculos ${r.level ?? 5} · ${r.players.length}/${Net.MAX} jugadores`;
     $('lobbyPlayers').innerHTML = r.players.map(p => `<li class="pjoin"><i class="chip" style="background:${p.color}"></i>${esc(p.name)}
       ${p.host ? '<span class="pill">Anfitrión</span>' : ''}${p.you ? '<span class="pill you">Tú</span>' : ''}</li>`).join('');
     $('goBtn').hidden = !isHost; $('goBtn').disabled = r.players.length < 2;
@@ -674,7 +851,7 @@ const Online = (() => {
   });
   $('goBtn').onclick = () => Net.start();
   Menu.onLeave('lobby', () => Net.leave());
-  bus.on('start', r => onStart({ map: r.map, roster: r.players, localId: r.players.findIndex(p => p.you), online: Net.mode === 'online' }));
+  bus.on('start', r => onStart({ map: r.map, level: r.level ?? 5, roster: r.players, localId: r.players.findIndex(p => p.you), online: Net.mode === 'online' }));
   bus.on('error', msg => { status(msg, true); Menu.go('online'); });
   bus.on('closed', msg => { if (Menu.current() === 'lobby') { Menu.go('online'); status(msg, true); } });
   return { onStart(f) { onStart = f; }, status };
@@ -688,17 +865,17 @@ const Game = (() => {
   const POSE = ['x', 'y', 'aim', 'hull'], pose = t => Object.fromEntries(POSE.map(k => [k, t[k]]));
   // Controladores por id de tanque: teclado para el jugador, IA para el resto (fase 3: jugadores remotos).
   // mode: local (contra IA) | host (simula y envía el estado) | client (envía teclas y pinta el estado recibido)
-  function start({ bots, map, roster: r, localId: lid = 0, online = false }) {
-    loadMap(map); roster = r || []; localId = lid; remote = {};
+  function start({ bots, map, level, roster: r, localId: lid = 0, online = false }, wins = {}) {
+    loadMap(map, level, r ? r.length : bots + 1); roster = r || []; localId = lid; remote = {};
     mode = online ? (lid === 0 ? 'host' : 'client') : 'local';
-    state = State.create(r ? r.length - 1 : bots, 'countdown', r);
-    controllers = Object.fromEntries(state.tanks.map(t => [t.id, t.id === localId ? Keyboard.intent
+    state = State.create(r ? r.length - 1 : bots, 'countdown', r, wins);
+    controllers = Object.fromEntries(state.tanks.map(t => [t.id, t.id === localId ? Input.intent
       : mode === 'host' ? () => remote[t.id] || emptyIntent() : Bot()]));
-    document.getElementById('restart').hidden = mode !== 'local';
+    document.body.dataset.role = mode;
     me = pose(state.tanks[localId]); localCd = localStun = 0; pressed = {}; snaps = [];
   }
   function clientStep(dt) {
-    const I = Keyboard.intent(), t = state.tanks[localId];
+    const I = Input.intent(), t = state.tanks[localId];
     pressed.fire = pressed.fire || I.fire; pressed.lob = pressed.lob || I.lob;   // no perder toques cortos
     localCd = Math.max(0, localCd - dt); localStun = Math.max(0, localStun - dt);
     if (state.phase === 'play' && t && !t.dead) {
@@ -724,20 +901,24 @@ const Game = (() => {
     if (mode !== 'host' || i <= 0 || !t) return;
     remote[i] = { fire: !!m.i.fire, lob: !!m.i.lob };
     const p = m.i.p;
-    if (p && !t.dead && state.phase === 'play' && POSE.every(k => Number.isFinite(p[k])) && !hitsWall(p.x, p.y, CFG.tank.r - 2))
-      Object.assign(t, { x: clamp(p.x, 0, CFG.W), y: clamp(p.y, 0, CFG.H), aim: p.aim, hull: p.hull });
+    if (p && !t.dead && state.phase === 'play' && POSE.every(k => Number.isFinite(p[k])) && !hitsWall(p.x, p.y, CFG.tank.r - 2) && inArena(p.x, p.y, CFG.tank.r - 2))
+      Object.assign(t, { x: p.x, y: p.y, aim: p.aim, hull: p.hull });
   });
   bus.on('left', id => { const i = roster.findIndex(p => p.id === id); if (i > 0) delete remote[i]; });
   bus.on('state', s => { if (mode !== 'client') return; state = s; snaps = [...snaps, { s, at: performance.now() }].slice(-2); });
-  bus.on('closed', () => { if (mode !== 'local' && state.phase !== 'over') { menu(); Online.status('El anfitrión ha cerrado la partida.', true); } });
-  function preview({ bots, map }) { const t = state ? state.t : 0; loadMap(map); state = State.create(bots, 'menu'); state.t = t; controllers = {}; }   // fondo del menú
+  bus.on('closed', () => { if (mode === 'client') { menu(); Online.status('El anfitrión ha cerrado la partida.', true); } });
+  function preview({ bots, map, level }) { const t = state ? state.t : 0; loadMap(map, level, bots + 1); state = State.create(bots, 'menu'); state.t = t; controllers = {}; }   // fondo del menú
   let lastOpts;
-  function begin(o) { lastOpts = o; start(o); }
-  function menu() { if (mode !== 'local') Net.leave(); mode = 'local'; preview(Menu.opts()); Menu.show(begin, preview); }
+  const sameLineup = (a, b) => a && b && a.map === b.map && JSON.stringify((a.roster || []).map(p => p.id)) === JSON.stringify((b.roster || []).map(p => p.id)) && a.bots === b.bots;
+  function begin(o) {   // las victorias se mantienen mientras se juegue con la misma gente (rematch)
+    const keep = sameLineup(o, lastOpts) && state && state.wins ? state.wins : {};
+    lastOpts = o; start(o, keep);
+  }
+  function menu() { lastOpts = null; if (mode !== 'local') Net.leave(); mode = 'local'; document.body.dataset.role = mode; preview(Menu.opts()); Menu.show(begin, preview); }
   // Demo online: los demás jugadores los controla la IA hasta que haya servidor
   Online.onStart(o => { Menu.hide(); begin(o); });
   menu();
-  document.getElementById('restart').onclick = e => { e.target.blur(); begin(lastOpts); };
+  document.getElementById('restart').onclick = e => { e.target.blur(); if (mode === 'host') Net.rematch(); else begin(lastOpts); };
   document.getElementById('toMenu').onclick = e => { e.target.blur(); menu(); };
   function frame(now) {
     acc += Math.min(0.25, (now - last) / 1000); last = now;
