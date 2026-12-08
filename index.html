@@ -44,6 +44,8 @@
   .pbox h2{margin:0 0 4px;color:#fff;text-align:center;font:800 26px system-ui}
   body[data-role=client] #pCfg{display:none}
   #tabBtn{position:absolute;top:10px;right:12px;width:46px;height:46px;border-radius:12px;border:0;background:#0b1a2a99;font-size:22px}
+  #overlay.over #roast{position:absolute;left:50%;bottom:84px;transform:translateX(-50%);width:max-content;margin:0}body.demo #overlay.over #roast{bottom:16px}   /* abajo, encima de los botones: no tapa al ganador */
+  #roast{position:relative;z-index:3;background:#0b1a2a73;padding:6px 14px;border-radius:10px;max-width:min(600px,60%);margin:4px auto 0;font:italic 700 19px system-ui;color:#fff;text-shadow:0 2px 6px #000c;text-align:center}#roast:empty{display:none}
   #sub{font:800 22px system-ui;color:#fff;text-shadow:0 2px 6px #000a;margin-top:-10px}
   #overBtns:not([data-over=true]) #restart, #overBtns:not([data-over=true]) #roomCfg, #overBtns:not([data-over=true]) #waitHost{display:none}
   body[data-role=client] #restart, body[data-role=client] #roomCfg, body:not([data-role=client]) #waitHost{display:none}
@@ -153,7 +155,7 @@
   .tbtns button.on{transform:scale(.92)}
   @media (orientation:portrait){body.touch #rotate{display:flex;position:fixed;inset:0;z-index:9;background:#1d2327;color:#fff;font:800 24px system-ui;align-items:center;justify-content:center;text-align:center;padding:20px}}
   @media (max-height:520px){
-    #board table{font-size:14px}#board td{padding:2px 8px}#board th{padding:2px 8px}#overlay.over{padding-top:8px;gap:8px}
+    #roast{font-size:15px}#overlay.over #roast{bottom:74px}#board table{font-size:14px}#board td{padding:2px 8px}#board th{padding:2px 8px}#overlay.over{padding-top:8px;gap:8px}
     #menu{overflow:auto}#menu section{gap:10px;padding:10px;margin:auto}
     #menu h1{font-size:52px}#menu h2{font-size:24px}#menu h3{font-size:15px}.sub{font-size:14px}
     .card{padding:12px;width:190px}.card b{font-size:19px}.big{font-size:22px;padding:10px 36px}.btn{font-size:17px;padding:9px 22px}
@@ -173,7 +175,7 @@
   <div id="touch"><div id="stick"><div id="knob"></div></div>
     <button id="fsBtn" aria-label="Pantalla completa">⛶</button><button id="tabBtn" aria-label="Ranking">🏆</button><div class="tbtns"><button data-btn="lob">Parábola</button><button data-btn="fire">Recto</button></div></div>
   <div id="overlay"><div id="big"></div>
-    <div id="sub"></div>
+    <div id="sub"></div><div id="roast"></div>
     <div id="board" hidden></div>
     <div id="overBtns" class="row" hidden><button class="btn primary" id="restart">Rematch</button><button class="btn ghost" id="roomCfg">Ajustes de sala</button><button class="btn ghost" id="toMenu">Exit</button>
       <p class="hint" id="waitHost">Esperando a que el anfitrión elija…</p></div>
@@ -763,7 +765,7 @@ const Input = { intent() {   // teclado + táctil combinados
 // ===== RENDER 3D (Three.js): solo lee el estado, nunca lo cambia =====
 // Mundo: x del sim -> x 3D, y del sim -> z 3D, altura -> y 3D. Centro de la arena en el origen.
 const Render = (() => {
-  const $ = id => document.getElementById(id), view = $('view'), hud = $('hud'), big = $('big'), sub = $('sub'), overlay = $('overlay'), board = $('board'), overBtns = $('overBtns');
+  const $ = id => document.getElementById(id), view = $('view'), hud = $('hud'), big = $('big'), sub = $('sub'), roast = $('roast'), overlay = $('overlay'), board = $('board'), overBtns = $('overBtns');
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
   // resolución: en el móvil como mucho 1,5x; si los fotogramas van lentos, baja sola un poco (y nunca de 1x)
@@ -1460,6 +1462,51 @@ const Render = (() => {
     camLook.lerp(V2.set(x + c * CAM.ahead, CAM.lookUp, z + n * CAM.ahead), k);
     camera.lookAt(camLook);
   }
+  // Comentario de la vuelta de honor: {g}/{G} = ganador (o «el equipo X»), [singular|plural]
+  const ROASTS = [
+    "{G} se [pasea|pasean] por la arena como si [fuera|fueran] alguien. Mañana [vuelve|vuelven] a ser lo que [es|son]: un error con wifi.",
+    "Ahí [va|van] {g}, [campeón|campeones] de tanquecitos. [Su familia lo presenta como «el que trabaja|Sus familias los presentan como «los que trabajan] con ordenadores» por pura vergüenza.",
+    "{G} [ha|han] ganado. Es lo más parecido a un logro que va a aparecer en [su esquela|sus esquelas].",
+    "Contemplen a {g}: [un asesino|unos asesinos] en la arena y [un fracaso|unos fracasos] en todo lo demás, incluido ducharse.",
+    "{G} [desfila|desfilan] [victorioso|victoriosos]. Que lo [disfrute|disfruten]: mañana [vuelve|vuelven] a ser [el pringado al|los pringados a los] que nadie invita a nada.",
+    "Hay que reconocerlo: {g} [es|son] [bueno|buenos]. Para algo tenía que servir no haber salido de casa desde 2019.",
+    "{G} [celebra|celebran] la victoria. Primera vez que alguien [lo|los] aplaude sin que sea para que se [calle|callen].",
+    "Ahí [está|están] {g}, que [acaba|acaban] de humillar a todos. Talento e hijoputez a partes iguales, y ni una gota de higiene.",
+    "{G} [da|dan] la vuelta de honor. [Ha|Han] currado más en esta partida que en toda su puta vida, y eso que [cobra|cobran] por no hacer nada.",
+    "Miren a {g}, pavoneándose. Ganar partidas y perder amigos: lo único que se [le|les] da bien en la vida.",
+    "{G} lo [ha|han] reventado todo. Es la segunda cosa que [destroza|destrozan] en su vida; la primera fue el matrimonio de sus padres.",
+    "Los demás estaban jugando. {G} [estaba|estaban] desahogando años de rechazo, y se nota.",
+    "{G} [sale|salen] de aquí con la cabeza alta. La misma cabeza vacía de siempre, pero alta.",
+    "Señoras y señores, {g}: [un depredador|depredadores] en la arena y, fuera de ella, [un mueble|muebles] que [huele|huelen] raro.",
+    "{G} [gana|ganan] otra vez. Ya [tiene|tienen] más victorias que amigos, y para eso bastaba con ganar una.",
+    "Victoria para {g}. Se [quiere|quieren] tanto a sí [mismo|mismos] porque alguien tenía que hacerlo, y sus padres ya dimitieron.",
+    "{G} [ha|han] demostrado que se puede ser un desastre como persona y una bestia con un cañón. Lo primero lo sabíamos todos.",
+    "{G} [ha|han] ganado, pero que nadie se confunda: [sigue|siguen] siendo [un fracasado|unos fracasados]. Solo que hoy con un tanque.",
+    "{G} [ha|han] ganado con una elegancia que ya [quisiera|quisieran] para vestirse. O para mirarse al espejo sin llorar.",
+    "Aplaudan a {g}. Despacito, que con tanto ego y tan poco cerebro se [le|les] puede reventar la cabeza.",
+    "{G} [es|son] la prueba de que la evolución a veces se equivoca, y de que nadie se molesta en corregirla.",
+    "{G} [ha|han] dejado la arena hecha mierda. Ahora sabemos cómo se [siente su psicólogo|sienten sus psicólogos] después de cada sesión.",
+    "Tremendo lo de {g}. Si la vida fuera esto, no [sería|serían] la decepción familiar que [es|son].",
+    "{G} [manda|mandan] en esta arena. Fuera de aquí no [manda|mandan] ni en su propia vida, y se nota.",
+    "[Su madre todavía se pregunta|Sus madres todavía se preguntan] en qué se [equivocó|equivocaron]. Spoiler: en todo, y [lo tiene|los tienen] delante dando vueltas en un tanque.",
+    "{G} [mata|matan] tanques como nadie. Lo único que no [ha|han] conseguido matar nunca es el olor a sobaco de [su cuarto|sus cuartos].",
+    "Ni tácticas ni hostias: {g} [ha|han] ganado a base de mala leche, porque cerebro no [tiene|tienen].",
+    "{G} se [lleva|llevan] la gloria. Que la [disfrute|disfruten], que es lo único que se [va|van] a llevar a la tumba.",
+    "Precioso lo de {g}. Lástima que [su careto|sus caretos] [dé|den] ganas de vomitar.",
+    "{G} [ha|han] ganado. Esta noche lo [contará|contarán] en el grupo de la familia y [lo|los] silenciarán, como siempre."
+    ];
+  let roastKey = '', roastIdx = -1;
+  function roastFor(s, w) {   // al azar en cada victoria, igual en todas las pantallas: sale de un hash de lo que ha pasado en la ronda (sitio donde murió cada tanque, wins…)
+    const team = w.side != null, key = JSON.stringify(s.wins || {}) + '|' + (team ? 's' + w.side : w.id);
+    if (key !== roastKey) {
+      let h = 2166136261; for (const c of key + s.tanks.map(t => t.dead ? `${t.x | 0},${t.y | 0}` : '').join(';') + MAP.seed) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+      let i = (h >>> 0) % ROASTS.length; if (i === roastIdx) i = (i + 1 + ((h >>> 8) % (ROASTS.length - 1))) % ROASTS.length;   // nunca la misma dos veces seguidas
+      roastKey = key; roastIdx = i;
+    }
+    const g = team ? `los del equipo ${TEAMS[w.side].name}` : (w.name || '').replace(/^🖥️ /, '');
+    return ROASTS[roastIdx].replace(/\[([^|\]]*)\|([^\]]*)\]/g, (_, a, b) => team ? b : a)
+      .replace(/\{G\}/g, g[0].toUpperCase() + g.slice(1)).replace(/\{g\}/g, g).replace(/\b([aA]) el /g, '$1l ').replace(/\b([dD])e el /g, '$1el ');   // a el → al, de el → del
+  }
   let boardHtml = '';
   function drawBoard(s, localId, show, cover) {   // ranking: al acabar, o mientras se mantiene Tab (tapando la pantalla)
     board.hidden = !show; board.classList.toggle('cover', show && cover);
@@ -1674,7 +1721,7 @@ const Render = (() => {
     });
     const me = s.tanks.find(t => t.id === localId) || { id: -1, dead: 1, hp: 0, x: CFG.R, y: CFG.R, aim: 0, deadAt: -99 }, menu = s.phase === 'menu';   // sin tanque propio (demo): espectador
     hud.hidden = menu || Attract.on; document.body.classList.toggle('demo', Attract.on); document.body.classList.toggle('playing', !menu && !me.dead && s.phase !== 'over'); document.body.classList.toggle('ingame', !menu);
-    if (menu) { overlay.classList.remove('over', 'spec'); aimRing.visible = false; big.textContent = sub.textContent = ''; board.hidden = true; overBtns.hidden = true; orbitCamera(s); renderer.render(scene, camera); return; }
+    if (menu) { overlay.classList.remove('over', 'spec'); aimRing.visible = false; big.textContent = sub.textContent = roast.textContent = ''; board.hidden = true; overBtns.hidden = true; orbitCamera(s); renderer.render(scene, camera); return; }
     aimRing.visible = !me.dead; aimRing.material.opacity = me.cd ? 0.25 : 0.8;   // dónde caerá la parábola
     { const [x, z] = P(...Weapons.lobTarget(me)); aimRing.position.x = x; aimRing.position.z = z; }
     const over = s.phase === 'over', w = over && s.winner != null ? s.tanks[s.winner] : null;
@@ -1692,6 +1739,7 @@ const Render = (() => {
     else msg = s.phase === 'countdown' ? String(Math.ceil(s.timer)) : s.timer < 0.8 ? 'GO!' : '';
     if (big.textContent !== msg) big.textContent = msg;
     if (sub.textContent !== note) sub.textContent = note;
+    { const r = w ? roastFor(s, w) : ''; if (roast.textContent !== r) roast.textContent = r; }
     if (over && !overAt) overAt = now; if (!over) overAt = 0;
     drawBoard(s, localId, !Attract.on && ((over && now - overAt > 3000) || Keyboard.board() || Touch.board()), !over);   // al acabar: 3 s de cámara al ganador y luego el ranking
     overBtns.hidden = Attract.on || !(me.dead || over); overBtns.dataset.over = over;
