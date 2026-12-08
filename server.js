@@ -8,7 +8,7 @@ const PORT = process.env.PORT || 3000, MAX_PLAYERS = 8, MAPS = ['S', 'M', 'L', '
 const page = () => fs.readFileSync(path.join(__dirname, 'index.html'));
 const html = page().toString('utf8');
 const shared = html.slice(html.indexOf('// ===== SHARED START'), html.indexOf('// ===== SHARED END'));
-const GAME = new vm.Script(`'use strict';\n${shared}\n;({ CFG, loadMap, State, Sim, Bot, lineup, emptyIntent, pack, hitsWall, inArena })`, { filename: 'shared.js' });
+const GAME = new vm.Script(`'use strict';\n${shared}\n;({ CFG, MAP, loadMap, State, Sim, Bot, lineup, emptyIntent, pack, hitsWall, inArena })`, { filename: 'shared.js' });
 const STEP = 1 / 60;
 
 const server = http.createServer((req, res) => {
@@ -29,9 +29,9 @@ let nextId = 1;
 const send = (ws, msg) => ws.readyState === 1 && ws.send(JSON.stringify(msg));
 const clean = (s, n) => String(s || '').replace(/[<>]/g, '').trim().slice(0, n);
 const COLOR = /^#[0-9a-f]{6}$/i;
-const level = v => Math.max(0, Math.min(5, Math.round(+v))) || (+v === 0 ? 0 : 5);
+const level = v => Number.isFinite(+v) && v !== null && v !== '' ? Math.max(0, Math.min(5, Math.round(+v * 20) / 20)) : 5;
 const fitBots = r => { r.bots = Math.max(0, Math.min(MAX_PLAYERS - r.players.length, Math.round(+r.bots) || 0)); };   // los humanos tienen prioridad sobre los bots
-const publicRoom = r => ({ round: r.round, id: r.id, name: r.name, map: r.map, level: r.level, bots: r.bots, mode: r.mode, nTeams: r.nTeams, teams: r.teams, ff: !!r.ff, started: r.started, v: r.v,
+const publicRoom = r => ({ round: r.round, id: r.id, name: r.name, map: r.map, level: r.level, bots: r.bots, mode: r.mode, nTeams: r.nTeams, teams: r.teams, ff: !!r.ff, gap: r.gap ?? 10, seed: r.seed || 0, lay: r.lay || null, started: r.started, v: r.v,
   players: r.players.map((p, i) => ({ id: p.id, name: p.name, color: p.color, host: i === 0 })) });
 const lobbyList = () => [...rooms.values()].filter(r => !r.started).map(publicRoom);
 const broadcastRoom = r => r.players.forEach(p => send(p.ws, { t: 'room', room: publicRoom(r) }));
@@ -61,7 +61,7 @@ wss.on('connection', ws => {
       case 'ping': return send(ws, { t: 'pong', c: m.c });   // para medir el ping
       case 'create': {
         leave(ws);
-        const room = { round: 0, wins: {}, id: String(nextId++), name: clean(m.name, 24) || 'Partida', map: MAPS.includes(m.map) ? m.map : 'S', v: clean(m.v, 10), level: level(m.level), bots: 0, mode: 'ffa', nTeams: 2, teams: {}, ff: false, started: false, players: [] };
+        const room = { round: 0, wins: {}, id: String(nextId++), name: clean(m.name, 24) || 'Partida', map: MAPS.includes(m.map) ? m.map : 'S', v: clean(m.v, 10), level: level(m.level), bots: 0, mode: 'ffa', nTeams: 2, teams: {}, ff: false, gap: 10, started: false, players: [] };
         rooms.set(room.id, room);
         return joinRoom(room);
       }
@@ -77,10 +77,24 @@ wss.on('connection', ws => {
         if (!isHost || r.started) return;
         r.name = clean(m.name, 24) || r.name; if (MAPS.includes(m.map)) r.map = m.map;
         r.level = level(m.level); r.bots = m.bots; fitBots(r);
-        r.mode = m.mode === 'teams' ? 'teams' : 'ffa'; r.ff = !!m.ff; r.nTeams = Math.max(2, Math.min(4, Math.round(+m.nTeams) || 2));
+        r.mode = m.mode === 'teams' ? 'teams' : 'ffa'; r.ff = !!m.ff; r.gap = Math.max(0, Math.min(100, Math.round(+m.gap) || 0)); r.seed = Math.abs(Math.round(+m.seed) || 0) % 100000;
+        { const L = m.lay && typeof m.lay === 'object' ? m.lay : null, num = n => Number.isFinite(+n), KINDS = ['stone', 'crate', 'barrel'];   // colocación hecha a mano
+          r.lay = L ? { walls: Array.isArray(L.walls) ? L.walls.slice(0, 150).filter(w => Array.isArray(w) && w.slice(0, 4).every(num)).map(w => [+w[0], +w[1], +w[2], +w[3], KINDS.includes(w[4]) ? w[4] : 'stone']) : null,
+            spawns: Array.isArray(L.spawns) ? L.spawns.slice(0, 8).map(p => Array.isArray(p) && num(p[0]) && num(p[1]) ? [+p[0], +p[1]] : null) : null } : null; } r.nTeams = Math.max(2, Math.min(4, Math.round(+m.nTeams) || 2));
         r.teams = Object.fromEntries(Object.entries(m.teams && typeof m.teams === 'object' ? m.teams : {}).slice(0, 32)
           .filter(([k, v]) => k.length <= 8 && Number.isInteger(v) && v >= 0 && v < 4));   // plaza -> equipo
         return broadcastRoom(r);
+      case 'move': {   // cualquiera de la sala puede arrastrar un obstáculo o un tanque (sin añadir, quitar ni tocar ajustes)
+        if (!r || r.started) return;
+        const i = Math.round(+m.i), x = +m.x, y = +m.y; if (!(i >= 0 && i < 200) || !Number.isFinite(x) || !Number.isFinite(y)) return;
+        const room = publicRoom(r), G = GAME.runInNewContext({}), roster = G.lineup(room.players, r.bots || 0, room);
+        G.loadMap(r.map, r.level, roster, r.seed || 0, r.lay);   // colocación actual tal y como la ven todos
+        const walls = G.MAP.walls.map(w => w.slice(0, 5)), spots = G.MAP.spots.map(p => [p.x, p.y]);
+        if (m.what === 'wall' && i < walls.length) { walls[i][0] = x; walls[i][1] = y; r.lay = { walls, spawns: r.lay && r.lay.spawns || null }; }
+        else if (m.what === 'tank' && i < spots.length) { spots[i] = [x, y]; r.lay = { walls: r.lay && r.lay.walls || null, spawns: spots }; }
+        else return;
+        return broadcastRoom(r);
+      }
       case 'start':
         if (!isHost || r.players.length + r.bots < 2) return;
         r.started = true;
@@ -113,7 +127,7 @@ function startGame(r) {
   r.round++;
   const room = publicRoom(r), G = GAME.runInNewContext({});
   const roster = G.lineup(room.players, r.bots || 0, room);
-  G.loadMap(r.map, r.level, roster);
+  G.loadMap(r.map, r.level, roster, r.seed || 0, r.lay);
   const state = G.State.create(roster.length - 1, 'countdown', roster, r.wins);
   state.ff = r.mode === 'teams' && !!r.ff;   // fuego amigo
   const byWs = {}; roster.forEach((p, i) => { if (!p.bot) byWs[p.id] = i; });
