@@ -63,6 +63,8 @@
   #menu.peek #peekBar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;position:absolute;top:10px;left:12px;right:110px;z-index:6;pointer-events:none}
   #peekBar>*{pointer-events:auto}#peekBar>.row{height:54px;box-sizing:border-box;padding:6px 12px;border-radius:12px;background:#0b1a2acc;box-shadow:0 4px 14px #0006;gap:8px;align-items:center;flex-wrap:nowrap;margin:0}
   #peekBar>#toolRow{background:none;box-shadow:none;padding:0}#peekBar #gapRow[hidden]{display:none}
+  #fold{display:none;width:54px;height:54px;border-radius:12px;border:2px solid #fff;background:#2f7de1;color:#fff;font:800 22px system-ui;cursor:pointer;padding:0}
+  body.touch #fold{display:block}body.touch #peekBar.folded>.row{display:none!important}
   #peek{height:54px;padding:0 18px;border-radius:12px;border:2px solid #fff;background:#2f7de1;color:#fff;font:800 18px system-ui;cursor:pointer}
   #peekBar #gap,#peekBar #levels{width:120px}#peekBar .gapl{font-size:15px;opacity:1;font-weight:600}#peekBar .fflabel{font-size:17px}#peekBar .peekonly{display:inline}
   #sizeName{color:#fff;font:800 22px system-ui;min-width:82px;display:flex;flex-direction:column;align-items:center;line-height:1}#sizeName small{font:600 12px system-ui;opacity:.85}#sizeRow .arrow{width:40px;height:40px;font-size:16px;background:#2f7de1;border-color:#fff}#sizeRow .arrow:disabled{opacity:.35}
@@ -177,7 +179,7 @@
       <p class="hint" id="waitHost">Esperando a que el anfitrión elija…</p></div>
   </div>
   <div id="menu">
-    <div id="peekBar"><button id="peek" aria-label="Volver a los ajustes">← Back</button>
+    <div id="peekBar"><button id="peek" aria-label="Volver a los ajustes">← Back</button><button id="fold" aria-label="Mostrar u ocultar los botones del tablero" aria-expanded="false">▶</button>
       <div class="row" id="sizeRow"><span class="fflabel">Tamaño</span><button class="count arrow" id="sizePrev" aria-label="Mapa más pequeño">◀</button><b id="sizeName"></b><button class="count arrow" id="sizeNext" aria-label="Mapa más grande">▶</button></div>
       <div class="row" id="levelRow"><span class="fflabel peekonly">Obstáculos</span><small class="gapl">Pocos</small><input type="range" id="levels" min="0" max="100" step="1" aria-label="Cantidad de obstáculos"><small class="gapl">Muchos</small><button class="count" id="dice" title="Otra colocación de obstáculos" aria-label="Otra colocación de obstáculos">🎲</button></div>
       <div class="row" id="gapRow"><span class="fflabel">Salida</span><small class="gapl">Pegados</small><input type="range" id="gap" min="0" max="100" step="1" aria-label="Separación del equipo al salir"><small class="gapl">Separados</small></div>
@@ -1513,9 +1515,10 @@ const Render = (() => {
   const tankUnder = ([x, y]) => (MAP.spots || []).findIndex(p => Math.hypot(p.x - x, p.y - y) < CFG.tank.r + 8);
   const cv = renderer.domElement, rd = v => Math.round(v * 10) / 10;
   cv.addEventListener('pointerdown', e => {
-    if (!edit.on || !edit.commit) return; const p = simAt(e); if (!p) return;
-    const ti = edit.del ? -1 : tankUnder(p), wi = ti < 0 ? wallUnder(p) : -1; if (ti < 0 && wi < 0) return;
+    if (!edit.on) return; const p = simAt(e); if (!p) return;
+    const ti = !edit.commit || edit.del ? -1 : tankUnder(p), wi = edit.commit && ti < 0 ? wallUnder(p) : -1;
     e.preventDefault();
+    if (ti < 0 && wi < 0) { edit.pan = p; cv.setPointerCapture(e.pointerId); cv.style.cursor = 'move'; return; }   // en vacío: arrastrar = mover la cámara (todos, también invitados)
     if (edit.del) { if (wi >= 0) edit.commit({ walls: MAP.walls.filter((w, i) => i !== wi).map(w => w.slice(0, 5)) }); return; }   // modo borrar (los tanques no se borran)
     const o = ti >= 0 ? MAP.spots[ti] : { x: MAP.walls[wi][0], y: MAP.walls[wi][1] };
     edit.drag = { tank: ti >= 0, i: ti >= 0 ? ti : wi, dx: p[0] - o.x, dy: p[1] - o.y, x: o.x, y: o.y };
@@ -1523,6 +1526,9 @@ const Render = (() => {
   });
   cv.addEventListener('pointermove', e => {
     if (!edit.on) return; const p = simAt(e); if (!p) return; const d = edit.drag;
+    if (edit.pan) {   // el punto del suelo agarrado se queda bajo el dedo
+      let px = edit.px + edit.pan[0] - p[0], pz = edit.pz + edit.pan[1] - p[1]; const l = Math.hypot(px, pz), M = CFG.R;
+      if (l > M) { px *= M / l; pz *= M / l; } edit.px = px; edit.pz = pz; placeEditCam(); return; }
     if (!d) { cv.style.cursor = !edit.commit ? '' : edit.del ? (wallUnder(p) >= 0 ? 'crosshair' : '') : tankUnder(p) >= 0 || wallUnder(p) >= 0 ? 'grab' : ''; return; }
     const x = rd(p[0] - d.dx), y = rd(p[1] - d.dy);
     if (d.tank) {   // tanque: se mueve su salida y siempre mira al centro
@@ -1533,27 +1539,23 @@ const Render = (() => {
       if (!wallOk(c, d.i, MAP.walls, MAP.spots)) return; d.x = x; d.y = y; const o = wallInst[d.i]; if (o && o.im) putWall(o.im, o.j, o.k, o.hk, c);   // sitio no válido: se queda en el último bueno
     }
   });
-  const drop = () => { const d = edit.drag; if (!d) return; edit.drag = null; cv.style.cursor = 'grab';
+  const drop = () => { if (edit.pan) { edit.pan = null; cv.style.cursor = ''; } const d = edit.drag; if (!d) return; edit.drag = null; cv.style.cursor = 'grab';
     if (d.tank) { const sp = MAP.spots[d.i]; if (Math.abs(d.x - sp.x) + Math.abs(d.y - sp.y) < 0.5) return; edit.commit({ spawns: MAP.spots.map((q, i) => i === d.i ? [d.x, d.y] : [rd(q.x), rd(q.y)]) }, { what: 'tank', i: d.i, x: d.x, y: d.y }); }
     else { const w = MAP.walls[d.i]; if (Math.abs(d.x - w[0]) + Math.abs(d.y - w[1]) < 0.5) return; edit.commit({ walls: MAP.walls.map((q, i) => i === d.i ? [d.x, d.y, q[2], q[3], q[4]] : q.slice(0, 5)) }, { what: 'wall', i: d.i, x: d.x, y: d.y }); } };
   cv.addEventListener('pointerup', drop); cv.addEventListener('pointercancel', drop);
   let lastS = null;
   draw.cam = op => { if (op === 'in') edit.zoom = Math.max(0.45, edit.zoom / 1.2); else if (op === 'out') edit.zoom = Math.min(1.8, edit.zoom * 1.2); else edit.a += op === 'left' ? -0.35 : 0.35; };
-  draw.edit = (on, commit, del) => { if (on && !edit.on) { edit.a = lastOrbit; edit.zoom = 1; } edit.on = on; edit.commit = commit; edit.del = !!del; cv.style.touchAction = on ? 'none' : ''; if (!on) { edit.drag = null; cv.style.cursor = ''; } };
+  draw.edit = (on, commit, del) => { if (on && !edit.on) { edit.a = lastOrbit; edit.zoom = 1; edit.px = edit.pz = 0; } edit.on = on; edit.commit = commit; edit.del = !!del; cv.style.touchAction = on ? 'none' : ''; if (!on) { edit.drag = edit.pan = null; cv.style.cursor = ''; camera.up.set(0, 1, 0); } };
   let lastOrbit = 0;
   function orbitCamera(s) {   // en el menú la cámara gira despacio sobre la arena
     const a = edit.on ? edit.a : (lastOrbit = s.t * 0.15), z = edit.on ? edit.zoom : 1, R = CFG.W * 0.85 * z;
     if (edit.on) { const t = 1 - Math.exp(-8 * 0.016); edit.ca = (edit.ca ?? a) + (a - (edit.ca ?? a)) * t; edit.cz = (edit.cz ?? z) + (z - (edit.cz ?? z)) * t; } else { edit.ca = edit.cz = undefined; }
     if (!edit.on) { camera.position.set(Math.cos(a) * R, CFG.W * 0.6, Math.sin(a) * R); camLook.set(0, 0, 0); camera.lookAt(camLook); return; }
-    // editor: la distancia justa para que quepa todo el recinto, con hueco arriba para la barra y abajo para los botones
-    const ca = edit.ca, dir = V.set(Math.cos(ca) * 0.85, 0.6, Math.sin(ca) * 0.85).normalize(), Tg = V2.set(-Math.cos(ca) * CFG.R * 0.1, 0, -Math.sin(ca) * CFG.R * 0.1);
-    Object.assign(specCam, { fov: camera.fov, aspect: camera.aspect, near: camera.near, far: camera.far }); specCam.updateProjectionMatrix();
-    const fits = D => { specCam.position.copy(Tg).addScaledVector(dir, D); specCam.lookAt(Tg); specCam.updateMatrixWorld(); specCam.matrixWorldInverse.copy(specCam.matrixWorld).invert();
-      for (let i = 0; i < 24; i++) for (const y of [0, 24]) { specP.set(Math.cos(i / 24 * 6.283) * (CFG.R + 20), y, Math.sin(i / 24 * 6.283) * (CFG.R + 20)).project(specCam);
-        if (specP.z > 1 || Math.abs(specP.x) > 0.95 || specP.y < -0.9 || specP.y > 0.7) return false; }
-      return true; };
-    let lo = 50, hi = CFG.W * 6; for (let i = 0; i < 16; i++) { const mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
-    camera.position.copy(Tg).addScaledVector(dir, hi * edit.cz); camLook.copy(Tg); camera.lookAt(camLook);
+    placeEditCam();
+  }
+  function placeEditCam() {   // vista tablero: cenital, centrada en el tablero (+ lo que hayas arrastrado), con todo el recinto dentro
+    const ca = edit.ca ?? edit.a, f = Math.tan(camera.fov * Math.PI / 360) * Math.min(1, camera.aspect), D = (CFG.R + 24) / (0.9 * f) * (edit.cz ?? edit.zoom) + CFG.wallH;
+    camera.up.set(-Math.cos(ca), 0, -Math.sin(ca)); camera.position.set(edit.px || 0, D, edit.pz || 0); camLook.set(edit.px || 0, 0, edit.pz || 0); camera.lookAt(camLook); camera.updateMatrixWorld();
   }
   function resize() {
     const w = view.clientWidth, h = Touch.on || document.fullscreenElement ? innerHeight : Math.min(w * 0.65, innerHeight - 110);   // móvil: pantalla completa   // ventana fija, no depende del mapa
@@ -1574,7 +1576,7 @@ const Render = (() => {
   };
   return draw;
   function draw(s, localId) {
-    lastS = s;
+    lastS = s; if (!edit.on) camera.up.set(0, 1, 0);
     if (levelKey !== MAP.id) buildLevel();
     const now = performance.now(), dt = Math.min(0.1, (now - (lastDraw || now)) / 1000); lastDraw = now; cloudU.t.value = now / 1000;
     stepSmoke(dt); stepDust(dt); stepDebris(dt); adaptQuality(dt);
@@ -1808,6 +1810,8 @@ const Menu = (() => {
     }
   };
   $('trash').onclick = e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', on); editHook(); };
+  $('peekBar').classList.add('folded');   // móvil: botones del tablero plegados (flechita ▶ = plegados, ▼ = desplegados)
+  $('fold').onclick = e => { e.stopPropagation(); const f = $('peekBar').classList.toggle('folded'); $('fold').textContent = f ? '▶' : '▼'; $('fold').setAttribute('aria-expanded', String(!f)); };
   $('peek').onclick = e => { e.stopPropagation(); root.classList.remove('peek'); editHook(); };   // Back: vuelve a los ajustes
   const camBtn = (id, op) => { $(id).onclick = e => { e.stopPropagation(); Render.cam(op); }; };
   camBtn('zoomIn', 'in'); camBtn('zoomOut', 'out'); camBtn('rotL', 'left'); camBtn('rotR', 'right');
