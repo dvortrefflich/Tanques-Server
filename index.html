@@ -21,6 +21,9 @@
   #board th{font-size:13px;opacity:.7;text-align:left;padding:4px 10px;border-bottom:1px solid #ffffff30}
   #board td{padding:7px 10px}#board td:last-child,#board th:last-child{text-align:right;font-variant-numeric:tabular-nums}
   #board td:nth-child(2){display:flex;align-items:center;gap:8px}#board .chip{width:16px;height:16px;flex:none}
+  #overlay.over #overBtns{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);flex-wrap:nowrap;white-space:nowrap}
+  #overlay.over #board:not(.cover){position:absolute;left:12px;top:56px;min-width:0;max-height:calc(100% - 128px);overflow:auto;padding:8px 10px;pointer-events:auto}   /* al ganar: a un lado, sin tapar la vuelta de honor */
+  #board td.n,#board th.n{text-align:right;font-variant-numeric:tabular-nums;padding-left:6px}
   #board tr.me{background:#2f7de155}#board tr.out{opacity:.45}#board small{opacity:.7}
   #fsBtn{position:absolute;top:10px;right:68px;width:46px;height:46px;border-radius:12px;border:0;background:#0b1a2a99;color:#fff;font-size:24px}
   :fullscreen #fsBtn{display:none}
@@ -246,7 +249,7 @@ const MAPS = {
   L: { name: 'Grande',  r: 500, groups: 10 },
   XL: { name: 'Enorme', r: 650, groups: 13 },
 };
-const SHOW_HP = false;   // barras de vida encima de los tanques (quitadas por ahora)
+const SHOW_HP = true;   // barras de vida encima de los tanques
 const MAX_TANKS = 8, SPAWN_MARGIN = 50, CELL = 45, RIM_GAP = 55, SPAWN_CLEAR = 60;
 const MAP = { key: 'S', walls: [] };
 const LEVELS = [0, 1, 2, 3, 4, 5];   // obstáculos: nivel 5 = 100 %, 0 = ninguno, cada nivel = 20 %
@@ -486,6 +489,9 @@ const Weapons = {
       t.dead = 1; t.deadAt = s.t; s.fx.push({ kind: 'boom', x: t.x, y: t.y, r: 55, age: 0, life: 0.7 });
       const killer = s.tanks.find(k => k.id === by);
       if (killer && killer.id !== t.id) s.score[killer.team] = (s.score[killer.team] || 0) + 1;
+      const W = s.wins || (s.wins = {}), K = W._k || (W._k = {}), D = W._d || (W._d = {}), key = t => t.key ?? t.id;   // kills y deaths de la serie (viajan con wins)
+      D[key(t)] = (D[key(t)] || 0) + 1;
+      if (killer && killer.id !== t.id && foe(killer, t)) K[key(killer)] = (K[key(killer)] || 0) + 1;
     }
   },
   explode(s, x, y, owner) {
@@ -1028,13 +1034,17 @@ const Render = (() => {
   const tankMarkGeo = new THREE.PlaneGeometry(1, 1), tankMarkMat = new THREE.MeshBasicMaterial({ map: scorchTex, transparent: true, depthWrite: false, opacity: 0.55, polygonOffset: true, polygonOffsetFactor: -3 });
   const tankGeo = { hull: hullGeo(r0 * 2.05, 10, r0 * 1.5), track: trackGeo(r0 * 2.6, 9, 9), fender: new THREE.BoxGeometry(r0 * 2.3, 1.6, 11), belly: new THREE.BoxGeometry(r0 * 1.85, 7, (r0 - 3.5) * 2),
     turret: new THREE.CylinderGeometry(9.5, 12, 7.5, 40), mantlet: new THREE.BoxGeometry(5, 6, 8), hatch: new THREE.CylinderGeometry(3.4, 3.6, 2, 24) };
+  // BLOCKY: los tanques originales, bloques de color liso sin textura (prueba de Ella). false = modelo detallado
+  const BLOCKY = true;
+  if (BLOCKY) Object.assign(tankGeo, { hull: new THREE.BoxGeometry(r0 * 2, 10, r0 * 1.5).translate(0, 5, 0), track: new THREE.BoxGeometry(r0 * 2.2, 9, 9),
+    belly: new THREE.BoxGeometry(r0 * 1.8, 6, (r0 - 3.5) * 2), turret: new THREE.CylinderGeometry(9, 9.5, 8, 40), mantlet: new THREE.BoxGeometry(4, 5, 6), hatch: new THREE.BoxGeometry(0.01, 0.01, 0.01) });
   function tankModel(c) {   // modelo compartido por la partida y la vista previa del perfil
     const r = CFG.tank.r, g = new THREE.Group();
     const shade = (col, k) => new THREE.Color(col).lerp(new THREE.Color(k > 0 ? '#ffffff' : '#000000'), Math.abs(k));
     const part = (geo, m) => { const o = new THREE.Mesh(geo, m); o.castShadow = o.receiveShadow = true; return o; };
-    const tex = (col, m = hullTex) => new THREE.MeshLambertMaterial({ color: col, map: m });
+    const tex = (col, m = hullTex) => new THREE.MeshLambertMaterial(BLOCKY ? { color: col } : { color: col, map: m });
     // orugas: cadena con ruedas pequeñas pintadas en el costado y guardabarros encima
-    const trackMats = [new THREE.MeshLambertMaterial({ map: trackSide }), new THREE.MeshLambertMaterial({ map: trackTop })];   // ExtrudeGeometry: 0 = costados, 1 = contorno
+    const trackMats = BLOCKY ? mat('#2b2b2b') : [new THREE.MeshLambertMaterial({ map: trackSide }), new THREE.MeshLambertMaterial({ map: trackTop })];   // ExtrudeGeometry: 0 = costados, 1 = contorno
     const tracks = [-1, 1].map(s => {
       const tr = new THREE.Group(); tr.position.set(0, 4.5, s * (r - 3.5));
       tr.add(part(tankGeo.track, trackMats)); g.add(tr); return tr;
@@ -1049,8 +1059,8 @@ const Render = (() => {
     const pivot = new THREE.Group(); pivot.position.y = 3.5; turret.add(pivot);   // pivote para levantar el cañón
     const barrel = new THREE.Group(); pivot.add(barrel);
     const mant = part(tankGeo.mantlet, tex(shade(c, -0.2), boxTex)); mant.position.x = 10; barrel.add(mant);
-    const tube = part(new THREE.CylinderGeometry(2.6, 3, r + 8, 20), mat('#3a3d41')); tube.rotation.z = Math.PI / 2; tube.position.x = 12 + (r + 8) / 2; barrel.add(tube);
-    const muzzle = part(new THREE.CylinderGeometry(3.6, 3.6, 5, 20), mat('#2a2c2f')); muzzle.rotation.z = Math.PI / 2; muzzle.position.x = r + 18; barrel.add(muzzle);
+    const tube = part(BLOCKY ? new THREE.CylinderGeometry(2.4, 2.4, r + 8, 24) : new THREE.CylinderGeometry(2.6, 3, r + 8, 20), mat('#3a3d41')); tube.rotation.z = Math.PI / 2; tube.position.x = 12 + (r + 8) / 2; barrel.add(tube);
+    const muzzle = part(BLOCKY ? new THREE.CylinderGeometry(3.2, 3.2, 4, 24) : new THREE.CylinderGeometry(3.6, 3.6, 5, 20), mat('#2a2c2f')); muzzle.rotation.z = Math.PI / 2; muzzle.position.x = r + 18; barrel.add(muzzle);
     const painted = [[hull, 0], [belly, -0.35], [tur, 0], [hatch, -0.25], [mant, -0.2], ...fenders.map(f => [f, -0.15])];
     const paint = col => painted.forEach(([m, k]) => m.material.color.copy(shade(col, k)));
     const seed = Math.random() * 100;
@@ -1065,15 +1075,13 @@ const Render = (() => {
     };
     // restos: al morir el tanque queda desmontado y quemado en su sitio (y se monta de nuevo al reutilizarlo)
     let color = c;
-    const scorch = new THREE.Mesh(scorchGeo, scorchMat); scorch.position.y = 0.6; scorch.renderOrder = 1; scorch.visible = false; g.add(scorch);
+    const scorch = new THREE.Mesh(scorchGeo, scorchMat.clone()); scorch.position.y = 0.6; scorch.renderOrder = 1; scorch.visible = false; g.add(scorch);   // material propio: cada mancha se desvanece por su cuenta
     const wreck = on => {
       scorch.visible = on; if (on) { const k = r * (7 + Math.random() * 1.2); scorch.scale.set(k, 1, k); scorch.rotation.y = Math.random() * 7; }
-      painted.forEach(([m, k]) => m.material.color.copy(on ? shade(color, k).lerp(new THREE.Color('#1c1a18'), 0.7) : shade(color, k)));
-      body.position.set(0, on ? -3 : 0, 0); body.rotation.set(on ? 0.05 : 0, 0, on ? 0.14 : 0);
-      turret.position.set(on ? -14 : 0, on ? -12 : 18, on ? 20 : 0); turret.rotation.set(on ? 1.1 : 0, on ? 0.7 : 0, on ? 0.35 : 0);
-      tracks.forEach((tr, i) => { const s = i ? 1 : -1; tr.position.z = s * (r - 3.5 + (on ? 7 : 0)); tr.rotation.x = on ? s * 0.35 : 0; tr.position.y = on ? 3 : 4.5; });
-      barrel.position.x = 0;
+      body.visible = !on; tracks.forEach(tr => (tr.visible = !on));   // muerto: no quedan restos (las piezas salen volando, ver blowUp)
+      body.position.set(0, 0, 0); body.rotation.set(0, 0, 0); barrel.position.x = 0;
     };
+    const scorchFade = f => { scorch.material.opacity = scorchMat.opacity * f; scorch.visible = f > 0.01 && !body.visible; };
     // marcas de bala en la carrocería: planitos pegados a la cara que recibió el tiro (se mueven con el tanque)
     const hitMarks = []; let hmNext = 0;
     const addMark = (lx, lz) => {   // lx, lz: punto de impacto relativo al tanque (x adelante, z al lado)
@@ -1083,7 +1091,7 @@ const Render = (() => {
       m.scale.setScalar(12 + Math.random() * 3); body.add(m); hmNext = (hmNext + 1) % 10;
     };
     const clearHits = () => { hitMarks.forEach(m => body.remove(m)); hitMarks.length = 0; hmNext = 0; };
-    return { g, turret, pivot, animate, wreck, addMark, clearHits, paint: col => { color = col; paint(col); } };
+    return { g, turret, pivot, animate, wreck, scorchFade, addMark, clearHits, paint: col => { color = col; paint(col); } };
   }
   function nameSprite(name) {   // texto del nombre como sprite (siempre mira a la cámara)
     const c = document.createElement('canvas'); c.width = 256; c.height = 64;
@@ -1093,14 +1101,16 @@ const Render = (() => {
     s.scale.set(72, 18, 1); s.position.y = 14; return s;
   }
   function makeTank(t) {
-    const { g, turret, pivot, paint, animate, wreck, addMark, clearHits } = tankModel(tankColor(t));
+    const { g, turret, pivot, paint, animate, wreck, scorchFade, addMark, clearHits } = tankModel(tankColor(t));
     const bar = new THREE.Group(), seg = 12, gap = 2, n = CFG.tank.hp;   // un segmento por impacto
     const segs = Array.from({ length: n }, (_, i) => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(seg, 5), new THREE.MeshBasicMaterial({ color: '#5c5', transparent: true }));
-      m.position.x = (i - (n - 1) / 2) * (seg + gap); m.visible = SHOW_HP; bar.add(m); return m;
+      m.position.x = (i - (n - 1) / 2) * (seg + gap); m.position.z = 0.2; m.visible = SHOW_HP; bar.add(m); return m;
     });
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(n * (seg + gap) + 2.5, 8.5), new THREE.MeshBasicMaterial({ color: '#111', transparent: true, opacity: 0.85 }));   // contorno oscuro: se lee sobre la hierba
+    back.visible = SHOW_HP; bar.add(back); segs.push(back); back.isBack = true;
     scene.add(g, bar);
-    return { g, turret, pivot, segs, bar, paint, animate, wreck, addMark, clearHits, color: tankColor(t) };
+    return { g, turret, pivot, segs, bar, paint, animate, wreck, scorchFade, addMark, clearHits, color: tankColor(t) };
   }
   const aimRing = new THREE.Mesh(new THREE.RingGeometry(CFG.lob.splash - 3, CFG.lob.splash, 40),
                                  new THREE.MeshBasicMaterial({ color: '#c22', transparent: true, opacity: 0.8 }));
@@ -1187,6 +1197,42 @@ const Render = (() => {
     dust.length = n; dustGeo.setDrawRange(0, n);
     for (const k of ['position', 'size', 'alpha', 'seed', 'age']) dustGeo.attributes[k].needsUpdate = true;
   }
+  // Piezas del tanque destruido: copias de sus partes con física sencilla (gravedad, rebote con rozamiento y giro)
+  // que salen despedidas, rebotan por el suelo y se desvanecen. No queda nada.
+  const debris = [], DEB_DARK = new THREE.Color('#1c1a18'), dbQ = new THREE.Quaternion(), dbE = new THREE.Euler();
+  // cachitos: pocas geometrías pequeñas compartidas (chapas, cuñas, trozos de oruga, tornillería), cada uno con su material para desvanecerse
+  const DEBRIS_LIFE = 3.4;
+  const debGeo = [facet(new THREE.BoxGeometry(1, 0.35, 0.8)), facet(new THREE.TetrahedronGeometry(0.7)), facet(new THREE.DodecahedronGeometry(0.55)),
+                  facet(new THREE.BoxGeometry(1.2, 0.5, 0.5)), new THREE.CylinderGeometry(0.3, 0.3, 1.2, 8)];
+  function blowUp(m, col) {
+    const cx = m.g.position.x, cz = m.g.position.z, base = new THREE.Color(col);
+    for (let i = 0; i < 16; i++) {
+      const kind = i < 9 ? 'chapa' : i < 13 ? 'oruga' : 'metal', geo = debGeo[kind === 'chapa' ? (i % 3) : kind === 'oruga' ? 3 : 4];
+      const c = kind === 'chapa' ? base.clone().lerp(DEB_DARK, 0.25 + Math.random() * 0.35) : new THREE.Color(kind === 'oruga' ? '#262626' : '#3a3d41');
+      const mat = new THREE.MeshLambertMaterial({ color: c, transparent: true }), o = new THREE.Mesh(geo, mat), k = 4.5 + Math.random() * 4;
+      o.scale.set(k * (0.8 + Math.random() * 0.5), k * (0.8 + Math.random() * 0.5), k * (0.8 + Math.random() * 0.5)); o.castShadow = true;
+      const a = Math.random() * 7, rr = Math.random() * 12; o.position.set(cx + Math.cos(a) * rr, 8 + Math.random() * 12, cz + Math.sin(a) * rr);
+      o.rotation.set(Math.random() * 7, Math.random() * 7, Math.random() * 7); scene.add(o);
+      const sp = 40 + Math.random() * 90;
+      debris.push({ o, mats: [mat], half: k * 0.25, age: 0, life: DEBRIS_LIFE - Math.random() * 0.5,
+        v: new THREE.Vector3(Math.cos(a) * sp, 80 + Math.random() * 120, Math.sin(a) * sp), w: new THREE.Vector3((Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20) });
+    }
+  }
+  function stepDebris(dt) {
+    for (let i = debris.length - 1; i >= 0; i--) {
+      const d = debris[i], o = d.o; d.age += dt;
+      d.v.y -= 320 * dt; o.position.addScaledVector(d.v, dt);
+      if (o.position.y < d.half) {                                              // suelo: rebota perdiendo fuerza y roza
+        o.position.y = d.half; if (d.v.y < 0) d.v.y = -d.v.y * 0.38; if (d.v.y < 12) d.v.y = 0;
+        d.v.x *= 0.72; d.v.z *= 0.72; d.w.multiplyScalar(0.6);
+      }
+      const R2 = CFG.R + 6, h = Math.hypot(o.position.x, o.position.z);         // el muro del borde también las para
+      if (h > R2) { const nx = o.position.x / h, nz = o.position.z / h, vn = d.v.x * nx + d.v.z * nz; o.position.x = nx * R2; o.position.z = nz * R2; if (vn > 0) { d.v.x -= 1.6 * vn * nx; d.v.z -= 1.6 * vn * nz; } }
+      o.quaternion.multiply(dbQ.setFromEuler(dbE.set(d.w.x * dt, d.w.y * dt, d.w.z * dt)));
+      const fade = clamp((d.life - d.age) / 1.2, 0, 1); d.mats.forEach(x => (x.opacity = fade));
+      if (d.age >= d.life) { scene.remove(o); d.mats.forEach(x => x.dispose()); debris.splice(i, 1); }
+    }
+  }
   let lastDraw = 0, hurtAt = -1e9, overAt = 0;
   const tmpC = new THREE.Color();
   function puff(x, z, heavy, own, y = 26) {   // own: el tuyo, más transparente para no taparte la vista
@@ -1237,9 +1283,10 @@ const Render = (() => {
     board.hidden = !show; board.classList.toggle('cover', show && cover);
     if (!show) return;
     const esc = v => String(v).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
-    const rows = s.tanks.map(t => ({ t, w: (s.wins || {})[t.key ?? t.id] || 0 })).sort((a, b) => b.w - a.w || (a.t.dead ? 1 : 0) - (b.t.dead ? 1 : 0));
-    const html = `<table><thead><tr><th>#</th><th>Jugador</th><th>Wins</th></tr></thead><tbody>${rows.map(({ t, w }, i) =>
-      `<tr class="${t.id === localId ? 'me' : ''} ${t.dead && s.phase !== 'over' ? 'out' : ''}"><td>${i + 1}</td><td><i class="chip" style="background:${tankColor(t)}"></i>${esc(t.name || '')}${t.id === localId ? ' <small>(tú)</small>' : ''}</td><td>${w}</td></tr>`).join('')}</tbody></table>`;
+    const W = s.wins || {}, K = W._k || {}, D = W._d || {}, key = t => t.key ?? t.id;
+    const rows = s.tanks.map(t => ({ t, w: W[key(t)] || 0, k: K[key(t)] || 0, d: D[key(t)] || 0 })).sort((a, b) => b.w - a.w || b.k - a.k || a.d - b.d || (a.t.dead ? 1 : 0) - (b.t.dead ? 1 : 0));
+    const html = `<table><thead><tr><th>#</th><th>Jugador</th><th class="n">Wins</th><th class="n">Kills</th><th class="n">Deaths</th></tr></thead><tbody>${rows.map(({ t, w, k, d }, i) =>
+      `<tr class="${t.id === localId ? 'me' : ''} ${t.dead && s.phase !== 'over' ? 'out' : ''}"><td>${i + 1}</td><td><i class="chip" style="background:${tankColor(t)}"></i>${esc(t.name || '')}${t.id === localId ? ' <small>(tú)</small>' : ''}</td><td class="n">${w}</td><td class="n">${k}</td><td class="n">${d}</td></tr>`).join('')}</tbody></table>`;
     if (html !== boardHtml) board.innerHTML = boardHtml = html;
   }
   // espectador: la cámara se acerca todo lo que puede sin dejar fuera a ningún tanque vivo (con margen al borde)
@@ -1298,11 +1345,15 @@ const Render = (() => {
   function draw(s, localId) {
     if (levelKey !== MAP.id) buildLevel();
     const now = performance.now(), dt = Math.min(0.1, (now - (lastDraw || now)) / 1000); lastDraw = now; cloudU.t.value = now / 1000;
-    stepSmoke(dt); stepDust(dt); adaptQuality(dt);
+    stepSmoke(dt); stepDust(dt); stepDebris(dt); adaptQuality(dt);
     sync(meshes.tank, s.tanks, makeTank, (m, t) => {
       if (m.color !== tankColor(t)) m.paint(m.color = tankColor(t));
       m.bar.visible = !t.dead;
-      if (m.wrecked !== !!t.dead) { m.wreck(m.wrecked = !!t.dead); if (t.dead && s.phase !== 'menu' && s.t - (t.deadAt || 0) < 1) deathBurst(...P(t.x, t.y)); }
+      if (m.wrecked !== !!t.dead) {
+        const fresh = t.dead && s.phase !== 'menu' && s.t - (t.deadAt || 0) < 1;
+        if (fresh) { const [bx, bz] = P(t.x, t.y); m.g.position.set(bx, 0, bz); m.g.rotation.y = -t.hull; blowUp(m, tankColor(t)); deathBurst(...P(t.x, t.y)); }   // antes de ocultarlo: copia sus piezas
+        m.wreck(m.wrecked = !!t.dead);
+      }
       if (m.labelName !== t.name) {   // los meshes se reutilizan entre partidas: el nombre se actualiza aquí
         if (m.label) m.bar.remove(m.label);
         m.label = t.name ? nameSprite(t.name) : null; m.labelName = t.name; if (m.label) m.bar.add(m.label);
@@ -1318,13 +1369,15 @@ const Render = (() => {
       m.hp = t.hp;
       const hit = Math.max(0, 1 - (now - (m.hitAt || -1e9)) / 450);
       if (!t.dead) { const k = clamp((t.stun || 0) / CFG.fire.stun, 0, 1); m.animate(now, k * k * (3 - 2 * k), m.move, hit); }
+      if (t.dead) m.scorchFade(s.phase === 'menu' ? 0 : clamp((DEBRIS_LIFE - (s.t - (t.deadAt || 0))) / 1.2, 0, 1));   // la mancha se va con los cachitos
       if (t.hp < CFG.tank.hp && s.phase !== 'menu') {   // humo: con 2 vidas un poco, con 1 mucho; los restos siguen humeando
-        m.smoke = (m.smoke || 0) + dt * (t.dead ? 14 : t.hp <= 1 ? 22 : 7);
+        m.smoke = 0;   // sin humo extra: al morir solo la humareda de la explosión (deathBurst)   // vivo: sin humo (ahora hay barras de vida)   // muerto: humea un poco y se acaba
         for (; m.smoke >= 1; m.smoke--) puff(x, z, t.dead || t.hp <= 1, t.id === localId && !t.dead, t.dead ? 14 : 26);
       }
       m.bar.position.set(x, m.bar.position.y || 46, z); m.bar.quaternion.copy(camera.quaternion);
-      if (SHOW_HP) m.segs.forEach((g, i) => { g.material.color.set(i < t.hp ? (t.hp > 1 ? '#5c5' : '#e53') : '#222'); g.material.opacity = i < t.hp ? 1 : 0.45; });
-      const mine = t.id === localId; m.bar.scale.setScalar(mine ? 0.45 : 1); m.bar.position.y = mine ? 38 : 46;   // la tuya, pequeña
+      m.segs.forEach(g => (g.visible = SHOW_HP && !t.dead && s.phase !== 'menu'));   // muerto: sin barra
+      if (SHOW_HP) m.segs.forEach((g, i) => { if (g.isBack) return; g.material.color.set(i < t.hp ? (t.hp > 1 ? '#5c5' : '#e53') : '#222'); g.material.opacity = i < t.hp ? 1 : 0.45; });
+      const mine = t.id === localId; m.bar.scale.setScalar(0.45); m.bar.position.y = 38;   // todas del mismo tamaño
     });
     sync(meshes.shot, s.shots, p => { const m = new THREE.Mesh(shotGeo, shotMat); m.castShadow = true; m.scale.setScalar(CFG.shot.r); scene.add(m); return m; },
       (m, p) => { const [x, z] = P(p.x, p.y); m.position.set(x, p.kind === 'shot' ? 20 : 20 + p.z, z); });
