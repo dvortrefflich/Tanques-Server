@@ -66,7 +66,7 @@
   #fold{display:none;width:54px;height:54px;border-radius:12px;border:2px solid #fff;background:#2f7de1;color:#fff;font:800 22px system-ui;cursor:pointer;padding:0}
   body.touch #fold{display:block}body.touch #peekBar.folded>.row{display:none!important}
   #peek{height:54px;padding:0 18px;border-radius:12px;border:2px solid #fff;background:#2f7de1;color:#fff;font:800 18px system-ui;cursor:pointer}
-  #peekBar #gap,#peekBar #levels{width:120px}#peekBar .gapl{font-size:15px;opacity:1;font-weight:600}#peekBar .fflabel{font-size:17px}#peekBar .peekonly{display:inline}
+  #peekBar #gap,#peekBar #levels{width:120px}#peekBar .gapl{display:none}#pbN{color:#fff;font:800 22px system-ui;min-width:28px;text-align:center}#pbRow .arrow{width:40px;height:40px;font-size:20px;background:#2f7de1;border-color:#fff}#pbRow .arrow:disabled{opacity:.35}#peekBar .fflabel{font-size:17px}#peekBar .peekonly{display:inline}
   #sizeName{color:#fff;font:800 22px system-ui;min-width:82px;display:flex;flex-direction:column;align-items:center;line-height:1}#sizeName small{font:600 12px system-ui;opacity:.85}#sizeRow .arrow{width:40px;height:40px;font-size:16px;background:#2f7de1;border-color:#fff}#sizeRow .arrow:disabled{opacity:.35}
   #mapBtn{font-size:30px;padding:20px 80px;border-radius:18px}#sizes{display:none!important}
   #toolRow .count{width:48px;height:48px;background:#2f7de1;border-color:#fff;font-size:24px}#trash[aria-pressed=true]{background:#e04040;transform:scale(1.08);box-shadow:0 0 0 3px #fff8}#toolRow .count:disabled,#dice:disabled{opacity:.45}
@@ -180,11 +180,12 @@
   </div>
   <div id="menu">
     <div id="peekBar"><button id="peek" aria-label="Volver a los ajustes">← Back</button><button id="fold" aria-label="Mostrar u ocultar los botones del tablero" aria-expanded="false">▶</button>
-      <div class="row" id="sizeRow"><span class="fflabel">Tamaño</span><button class="count arrow" id="sizePrev" aria-label="Mapa más pequeño">◀</button><b id="sizeName"></b><button class="count arrow" id="sizeNext" aria-label="Mapa más grande">▶</button></div>
+      <div class="row" id="sizeRow"><button class="count arrow" id="sizePrev" aria-label="Mapa más pequeño">◀</button><b id="sizeName"></b><button class="count arrow" id="sizeNext" aria-label="Mapa más grande">▶</button></div>
       <div class="row" id="levelRow"><span class="fflabel peekonly">Obstáculos</span><small class="gapl">Pocos</small><input type="range" id="levels" min="0" max="100" step="1" aria-label="Cantidad de obstáculos"><small class="gapl">Muchos</small><button class="count" id="dice" title="Otra colocación de obstáculos" aria-label="Otra colocación de obstáculos">🎲</button></div>
       <div class="row" id="gapRow"><span class="fflabel">Salida</span><small class="gapl">Pegados</small><input type="range" id="gap" min="0" max="100" step="1" aria-label="Separación del equipo al salir"><small class="gapl">Separados</small></div>
+      <div class="row" id="pbRow"><span class="fflabel">Bots</span><button class="count arrow" id="pbMinus" aria-label="Quitar bot">−</button><b id="pbN">0</b><button class="count arrow" id="pbPlus" aria-label="Añadir bot">+</button></div>
       <div class="row" id="toolRow"><button class="count" id="addWall" title="Añadir obstáculo" aria-label="Añadir obstáculo">+</button><button class="count" id="trash" aria-pressed="false" title="Modo borrar: toca un obstáculo para quitarlo" aria-label="Modo borrar">🗑️</button></div></div>
-    <div id="camBar"><button id="zoomIn" title="Acercar" aria-label="Acercar">🔍+</button><button id="zoomOut" title="Alejar" aria-label="Alejar">🔍−</button><button id="rotL" title="Girar a la izquierda" aria-label="Girar a la izquierda">↺</button><button id="rotR" title="Girar a la derecha" aria-label="Girar a la derecha">↻</button></div>
+    <div id="camBar"><button id="rotL" title="Girar a la izquierda" aria-label="Girar a la izquierda">↺</button><button id="rotR" title="Girar a la derecha" aria-label="Girar a la derecha">↻</button></div>
     <section data-screen="start">
       <h1>TANQUES</h1><p class="sub">Arena de todos contra todos</p>
       <button class="btn primary big pulse" id="startBtn">START</button>
@@ -1515,7 +1516,7 @@ const Render = (() => {
   const tankUnder = ([x, y]) => (MAP.spots || []).findIndex(p => Math.hypot(p.x - x, p.y - y) < CFG.tank.r + 8);
   const cv = renderer.domElement, rd = v => Math.round(v * 10) / 10;
   cv.addEventListener('pointerdown', e => {
-    if (!edit.on) return; const p = simAt(e); if (!p) return;
+    if (!edit.on || fingers.size > 1) return; const p = simAt(e); if (!p) return;
     const ti = !edit.commit || edit.del ? -1 : tankUnder(p), wi = edit.commit && ti < 0 ? wallUnder(p) : -1;
     e.preventDefault();
     if (ti < 0 && wi < 0) { edit.pan = p; cv.setPointerCapture(e.pointerId); cv.style.cursor = 'move'; return; }   // en vacío: arrastrar = mover la cámara (todos, también invitados)
@@ -1543,6 +1544,17 @@ const Render = (() => {
     if (d.tank) { const sp = MAP.spots[d.i]; if (Math.abs(d.x - sp.x) + Math.abs(d.y - sp.y) < 0.5) return; edit.commit({ spawns: MAP.spots.map((q, i) => i === d.i ? [d.x, d.y] : [rd(q.x), rd(q.y)]) }, { what: 'tank', i: d.i, x: d.x, y: d.y }); }
     else { const w = MAP.walls[d.i]; if (Math.abs(d.x - w[0]) + Math.abs(d.y - w[1]) < 0.5) return; edit.commit({ walls: MAP.walls.map((q, i) => i === d.i ? [d.x, d.y, q[2], q[3], q[4]] : q.slice(0, 5)) }, { what: 'wall', i: d.i, x: d.x, y: d.y }); } };
   cv.addEventListener('pointerup', drop); cv.addEventListener('pointercancel', drop);
+  // zoom de la vista tablero: rueda del ratón (PC) y pellizco con dos dedos (móvil)
+  const zoomBy = k => { edit.zoom = Math.min(1.8, Math.max(0.3, edit.zoom * k)); };
+  cv.addEventListener('wheel', e => { if (!edit.on) return; e.preventDefault(); zoomBy(Math.exp(e.deltaY * 0.0015)); }, { passive: false });
+  const fingers = new Map(); let pinch = 0;
+  const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  cv.addEventListener('pointerdown', e => { if (!edit.on || e.pointerType !== 'touch') return; fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (fingers.size === 2) { pinch = spread(); edit.pan = null; const d = edit.drag; if (d) { edit.drag = null; if (!d.tank) { const w = MAP.walls[d.i], o = wallInst[d.i]; if (o && o.im) putWall(o.im, o.j, o.k, o.hk, w); } else { const t = lastS && lastS.tanks[d.i], sp = MAP.spots[d.i]; if (t && sp) { t.x = sp.x; t.y = sp.y; } } } } }, true);   // 2º dedo: suelta lo que arrastraba (vuelve a su sitio)
+  cv.addEventListener('pointermove', e => { if (!fingers.has(e.pointerId)) return; fingers.get(e.pointerId).x = e.clientX; fingers.get(e.pointerId).y = e.clientY;
+    if (fingers.size === 2 && pinch) { const d = spread(); if (d > 0) { zoomBy(pinch / d); pinch = d; } e.stopImmediatePropagation(); } }, true);
+  const lift = e => { fingers.delete(e.pointerId); if (fingers.size < 2) pinch = 0; };
+  cv.addEventListener('pointerup', lift, true); cv.addEventListener('pointercancel', lift, true);
   let lastS = null;
   draw.cam = op => { if (op === 'in') edit.zoom = Math.max(0.45, edit.zoom / 1.2); else if (op === 'out') edit.zoom = Math.min(1.8, edit.zoom * 1.2); else edit.a += op === 'left' ? -0.35 : 0.35; };
   draw.edit = (on, commit, del) => { if (on && !edit.on) { edit.a = lastOrbit; edit.zoom = 1; edit.px = edit.pz = 0; } edit.on = on; edit.commit = commit; edit.del = !!del; cv.style.touchAction = on ? 'none' : ''; if (!on) { edit.drag = edit.pan = null; cv.style.cursor = ''; camera.up.set(0, 1, 0); } };
@@ -1576,7 +1588,7 @@ const Render = (() => {
   };
   return draw;
   function draw(s, localId) {
-    lastS = s; if (!edit.on) camera.up.set(0, 1, 0);
+    lastS = s; if (edit.on && s.phase !== 'menu') draw.edit(false); if (!edit.on) camera.up.set(0, 1, 0);
     if (levelKey !== MAP.id) buildLevel();
     const now = performance.now(), dt = Math.min(0.1, (now - (lastDraw || now)) / 1000); lastDraw = now; cloudU.t.value = now / 1000;
     stepSmoke(dt); stepDust(dt); stepDebris(dt); adaptQuality(dt);
@@ -1814,7 +1826,7 @@ const Menu = (() => {
   $('fold').onclick = e => { e.stopPropagation(); const f = $('peekBar').classList.toggle('folded'); $('fold').textContent = f ? '▶' : '▼'; $('fold').setAttribute('aria-expanded', String(!f)); };
   $('peek').onclick = e => { e.stopPropagation(); root.classList.remove('peek'); editHook(); };   // Back: vuelve a los ajustes
   const camBtn = (id, op) => { $(id).onclick = e => { e.stopPropagation(); Render.cam(op); }; };
-  camBtn('zoomIn', 'in'); camBtn('zoomOut', 'out'); camBtn('rotL', 'left'); camBtn('rotR', 'right');
+  camBtn('rotL', 'left'); camBtn('rotR', 'right');
   $('mapBtn').onclick = e => { e.stopPropagation(); root.classList.add('peek'); editHook(); };   // Mapa: a la vista tablero   // ojo: esconde el menú para ver el campo (y vuelve)
   root.onclick = e => { const g = e.target.closest('[data-go]'); if (g) go(g.dataset.go); };
   // ---- Pantalla de partida: la misma para single player y para la sala online ----
@@ -1843,8 +1855,8 @@ const Menu = (() => {
     if (p) change({ teams: { ...c.teams, [p.key]: (p.side + 1) % c.nTeams } });
   };
   $('gap').onchange = () => change({ gap: +$('gap').value });   // solo al soltar
-  $('botMinus').onclick = () => change({ bots: cfg().bots - 1 });
-  $('botPlus').onclick = () => change({ bots: cfg().bots + 1 });
+  $('botMinus').onclick = $('pbMinus').onclick = e => { e.stopPropagation(); change({ bots: cfg().bots - 1 }); };   // pb*: el bloque Bots de la vista tablero
+  $('botPlus').onclick = $('pbPlus').onclick = e => { e.stopPropagation(); change({ bots: cfg().bots + 1 }); };
   $('rname').oninput = () => change({ name: $('rname').value.slice(0, 24) });
   function change(patch) {
     if (!canEdit()) return;
@@ -1865,8 +1877,8 @@ const Menu = (() => {
       if (li.innerHTML !== html) li.innerHTML = html;
       li.classList.toggle('empty', !p); li.classList.toggle('pick', !!p && teams && edit); li.title = p && teams && edit ? 'Toca para cambiar de equipo' : '';
     });
-    $('botN').textContent = c.bots;
-    $('botMinus').disabled = !edit || c.bots <= minBots(); $('botPlus').disabled = !edit || list.length >= MAX_TANKS;
+    $('botN').textContent = $('pbN').textContent = c.bots;
+    $('botMinus').disabled = $('pbMinus').disabled = !edit || c.bots <= minBots(); $('botPlus').disabled = $('pbPlus').disabled = !edit || list.length >= MAX_TANKS;
     markSize(c.map); markLevel(c.level); markNTeams(c.nTeams); $('nteams').hidden = !teams; markFF(c.ff ? 'si' : 'no'); $('ffRow').hidden = !teams; $('gapRow').hidden = !teams; $('gap').disabled = !edit; $('levels').disabled = $('dice').disabled = $('addWall').disabled = $('trash').disabled = !edit; if (document.activeElement !== $('gap')) $('gap').value = c.gap ?? 10;
     for (const b of $('modes').children) b.setAttribute('aria-checked', b.dataset.v === (c.mode || 'ffa'));
     for (const b of [...$('sizes').children, ...$('modes').children, ...$('nteams').children, ...$('ffire').children]) b.disabled = !edit;
@@ -1905,7 +1917,7 @@ const Menu = (() => {
            opts: () => ({ ...solo }), go,
            lobby(room, l) { lobby = { ...l, room }; if (current !== 'setup') go('setup'); paint(); },   // la sala online se repinta con cada cambio
            inLobby: () => current === 'setup' && !!lobby,
-           hide() { root.hidden = true; document.activeElement.blur(); },
+           hide() { root.hidden = true; root.classList.remove('peek'); Render.edit(false); document.activeElement.blur(); },   // al empezar: fuera la vista tablero (si no, la cámara cenital seguía girada)
            get idle() { return !root.hidden && current === 'start'; },
            onEnter: (s, f) => { enterHooks[s] = f; }, current: () => current, onLeave: (s, f) => { leaveHooks[s] = f; } };
 })();
