@@ -15,12 +15,12 @@
   #overBtns{pointer-events:auto;align-items:center}#overBtns[hidden]{display:none}
   #overlay.over{justify-content:flex-start;padding:5% 0 16px;overflow-y:auto;pointer-events:auto;-webkit-overflow-scrolling:touch}#overlay.over>*{flex:none}
   #overlay.spec{justify-content:flex-end;padding-bottom:22px}#overlay.spec #big{font-size:clamp(40px,6vw,72px)}
-  #board{pointer-events:none;background:#0b1a2ae6;border-radius:14px;padding:10px 16px;min-width:min(360px,90%);box-shadow:0 8px 30px #0008}
-  #board.cover{position:absolute;inset:6% 12%;display:flex;align-items:flex-start;justify-content:center;padding-top:24px}
-  #board table{border-collapse:collapse;color:#fff;font:600 17px system-ui;width:100%;max-width:520px}
+  #board{pointer-events:none;background:#0b1a2ae6;border-radius:14px;padding:10px 16px;box-shadow:0 8px 30px #0008}
+  #board.cover{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-height:90%;overflow:auto}   /* Tab: solo lo que ocupa la tabla */
+  #board table{border-collapse:collapse;color:#fff;font:600 17px system-ui}#board tr.tm td{text-align:left;font:800 13px system-ui;letter-spacing:.04em;padding:9px 10px 3px;border-bottom:2px solid currentColor}#board tbody tr.tm:first-child td{padding-top:4px}
   #board th{font-size:13px;opacity:.7;text-align:left;padding:4px 10px;border-bottom:1px solid #ffffff30}
   #board td{padding:7px 10px}#board td:last-child,#board th:last-child{text-align:right;font-variant-numeric:tabular-nums}
-  #board td:nth-child(2){display:flex;align-items:center;gap:8px}#board .chip{width:16px;height:16px;flex:none}
+  #board td.pl{display:flex;align-items:center;gap:8px;white-space:nowrap}#board .chip{width:16px;height:16px;flex:none}
   #overlay.over #overBtns{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);flex-wrap:nowrap;white-space:nowrap}
   #overlay.over #board:not(.cover){position:absolute;left:12px;top:56px;min-width:0;max-height:calc(100% - 128px);overflow:auto;padding:8px 10px;pointer-events:auto}   /* al ganar: a un lado, sin tapar la vuelta de honor */
   #board td.n,#board th.n{text-align:right;font-variant-numeric:tabular-nums;padding-left:6px}
@@ -66,10 +66,10 @@
   #fold{display:none;width:54px;height:54px;border-radius:12px;border:2px solid #fff;background:#2f7de1;color:#fff;font:800 22px system-ui;cursor:pointer;padding:0}
   body.touch #fold{display:block}body.touch #peekBar.folded>.row{display:none!important}
   #peek{height:54px;padding:0 18px;border-radius:12px;border:2px solid #fff;background:#2f7de1;color:#fff;font:800 18px system-ui;cursor:pointer}
-  #peekBar #gap,#peekBar #levels{width:120px}#peekBar .gapl{display:none}#pbN{color:#fff;font:800 22px system-ui;min-width:28px;text-align:center}#pbRow .arrow{width:40px;height:40px;font-size:20px;background:#2f7de1;border-color:#fff}#pbRow .arrow:disabled{opacity:.35}#peekBar .fflabel{font-size:17px}#peekBar .peekonly{display:inline}
+  #peekBar #gap,#peekBar #levels{width:120px}#peekBar .gapl{display:none}#peekBar #ptRow[hidden]{display:none}#ptN,#pbN{color:#fff;font:800 22px system-ui;min-width:28px;text-align:center}#ptRow .arrow,#pbRow .arrow{width:40px;height:40px;font-size:20px;background:#2f7de1;border-color:#fff}#ptRow .arrow:disabled,#pbRow .arrow:disabled{opacity:.35}#peekBar .fflabel{font-size:17px}#peekBar .peekonly{display:inline}
   #sizeName{color:#fff;font:800 22px system-ui;min-width:82px;display:flex;flex-direction:column;align-items:center;line-height:1}#sizeName small{font:600 12px system-ui;opacity:.85}#sizeRow .arrow{width:40px;height:40px;font-size:16px;background:#2f7de1;border-color:#fff}#sizeRow .arrow:disabled{opacity:.35}
   #mapBtn{font-size:30px;padding:20px 80px;border-radius:18px}#sizes{display:none!important}
-  #toolRow .count{width:48px;height:48px;background:#2f7de1;border-color:#fff;font-size:24px}#trash[aria-pressed=true]{background:#e04040;transform:scale(1.08);box-shadow:0 0 0 3px #fff8}#toolRow .count:disabled,#dice:disabled{opacity:.45}
+  #toolRow .count{width:48px;height:48px;background:#2f7de1;border-color:#fff;font-size:24px}#addWall[aria-pressed=true]{background:#2fb04a;transform:scale(1.08);box-shadow:0 0 0 3px #fff8}#trash[aria-pressed=true]{background:#e04040;transform:scale(1.08);box-shadow:0 0 0 3px #fff8}#toolRow .count:disabled,#dice:disabled{opacity:.45}
   #menu.peek #camBar{display:flex;gap:8px;position:absolute;left:12px;bottom:12px;z-index:6;pointer-events:auto}
   #camBar button{width:52px;height:52px;border-radius:12px;border:2px solid #fff;background:#2f7de1;color:#fff;font:800 20px system-ui;cursor:pointer;display:grid;place-items:center;padding:0}
   #menu section{display:flex;flex-direction:column;align-items:center;gap:20px;text-align:center;padding:20px;animation:in .25s ease-out}
@@ -183,8 +183,9 @@
       <div class="row" id="sizeRow"><button class="count arrow" id="sizePrev" aria-label="Mapa más pequeño">◀</button><b id="sizeName"></b><button class="count arrow" id="sizeNext" aria-label="Mapa más grande">▶</button></div>
       <div class="row" id="levelRow"><span class="fflabel peekonly">Obstáculos</span><small class="gapl">Pocos</small><input type="range" id="levels" min="0" max="100" step="1" aria-label="Cantidad de obstáculos"><small class="gapl">Muchos</small><button class="count" id="dice" title="Otra colocación de obstáculos" aria-label="Otra colocación de obstáculos">🎲</button></div>
       <div class="row" id="gapRow"><span class="fflabel">Salida</span><small class="gapl">Pegados</small><input type="range" id="gap" min="0" max="100" step="1" aria-label="Separación del equipo al salir"><small class="gapl">Separados</small></div>
+      <div class="row" id="ptRow"><span class="fflabel">Equipos</span><button class="count arrow" id="ptMinus" aria-label="Menos equipos">−</button><b id="ptN">2</b><button class="count arrow" id="ptPlus" aria-label="Más equipos">+</button></div>
       <div class="row" id="pbRow"><span class="fflabel">Bots</span><button class="count arrow" id="pbMinus" aria-label="Quitar bot">−</button><b id="pbN">0</b><button class="count arrow" id="pbPlus" aria-label="Añadir bot">+</button></div>
-      <div class="row" id="toolRow"><button class="count" id="addWall" title="Añadir obstáculo" aria-label="Añadir obstáculo">+</button><button class="count" id="trash" aria-pressed="false" title="Modo borrar: toca un obstáculo para quitarlo" aria-label="Modo borrar">🗑️</button></div></div>
+      <div class="row" id="toolRow"><button class="count" id="addWall" aria-pressed="false" title="Modo crear: toca el mapa para poner un obstáculo" aria-label="Modo crear obstáculo">+</button><button class="count" id="trash" aria-pressed="false" title="Modo borrar: toca un obstáculo para quitarlo" aria-label="Modo borrar">🗑️</button></div></div>
     <div id="camBar"><button id="rotL" title="Girar a la izquierda" aria-label="Girar a la izquierda">↺</button><button id="rotR" title="Girar a la derecha" aria-label="Girar a la derecha">↻</button></div>
     <section data-screen="start">
       <h1>TANQUES</h1><p class="sub">Arena de todos contra todos</p>
@@ -1465,9 +1466,16 @@ const Render = (() => {
     if (!show) return;
     const esc = v => String(v).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
     const W = s.wins || {}, K = W._k || {}, D = W._d || {}, key = t => t.key ?? t.id;
-    const rows = s.tanks.map(t => ({ t, w: W[key(t)] || 0, k: K[key(t)] || 0, d: D[key(t)] || 0 })).sort((a, b) => b.w - a.w || b.k - a.k || a.d - b.d || (a.t.dead ? 1 : 0) - (b.t.dead ? 1 : 0));
-    const html = `<table><thead><tr><th>#</th><th>Jugador</th><th class="n">Wins</th><th class="n">Kills</th><th class="n">Deaths</th></tr></thead><tbody>${rows.map(({ t, w, k, d }, i) =>
-      `<tr class="${t.id === localId ? 'me' : ''} ${t.dead && s.phase !== 'over' ? 'out' : ''}"><td>${i + 1}</td><td><i class="chip" style="background:${tankColor(t)}"></i>${esc(t.name || '')}${t.id === localId ? ' <small>(tú)</small>' : ''}</td><td class="n">${w}</td><td class="n">${k}</td><td class="n">${d}</td></tr>`).join('')}</tbody></table>`;
+    const teams = s.tanks.some(t => t.side != null), side = t => teams ? t.side ?? 9 : 0;
+    const rows = s.tanks.map(t => ({ t, w: W[key(t)] || 0, k: K[key(t)] || 0, d: D[key(t)] || 0 }));
+    const tw = {}; for (const r of rows) tw[side(r.t)] = (tw[side(r.t)] || 0) + r.k;   // equipos: primero el que más wins/kills lleva
+    rows.sort((a, b) => (side(a.t) === side(b.t) ? 0 : b.w - a.w || tw[side(b.t)] - tw[side(a.t)] || side(a.t) - side(b.t)) || b.w - a.w || b.k - a.k || a.d - b.d || (a.t.dead ? 1 : 0) - (b.t.dead ? 1 : 0));
+    let prev = null, body = '';
+    for (const { t, w, k, d } of rows) {
+      if (teams && side(t) !== prev) { prev = side(t); const T = TEAMS[prev]; if (T) body += `<tr class="tm" style="color:${T.color}"><td colspan="4">Equipo ${T.name}</td></tr>`; }
+      body += `<tr class="${t.id === localId ? 'me' : ''} ${t.dead && s.phase !== 'over' ? 'out' : ''}"><td class="pl"><i class="chip" style="background:${tankColor(t)}"></i>${esc(t.name || '')}${t.id === localId ? ' <small>(tú)</small>' : ''}</td><td class="n">${w}</td><td class="n">${k}</td><td class="n">${d}</td></tr>`;
+    }
+    const html = `<table><thead><tr><th>Jugador</th><th class="n">Wins</th><th class="n">Kills</th><th class="n">Deaths</th></tr></thead><tbody>${body}</tbody></table>`;
     if (html !== boardHtml) board.innerHTML = boardHtml = html;
   }
   // espectador: la cámara se acerca todo lo que puede sin dejar fuera a ningún tanque vivo (con margen al borde)
@@ -1519,6 +1527,9 @@ const Render = (() => {
     if (!edit.on || fingers.size > 1) return; const p = simAt(e); if (!p) return;
     const ti = !edit.commit || edit.del ? -1 : tankUnder(p), wi = edit.commit && ti < 0 ? wallUnder(p) : -1;
     e.preventDefault();
+    if (ti < 0 && wi < 0 && edit.add) {   // modo crear: obstáculo nuevo donde tocas (si cabe)
+      const sz = 26, kind = WALL_KINDS[Math.random() * 3 | 0], c = [rd(p[0] - sz / 2), rd(p[1] - sz / 2), sz, sz, kind];
+      if (wallOk(c, -1, MAP.walls, MAP.spots)) edit.commit({ walls: [...MAP.walls.map(w => w.slice(0, 5)), c] }); return; }
     if (ti < 0 && wi < 0) { edit.pan = p; cv.setPointerCapture(e.pointerId); cv.style.cursor = 'move'; return; }   // en vacío: arrastrar = mover la cámara (todos, también invitados)
     if (edit.del) { if (wi >= 0) edit.commit({ walls: MAP.walls.filter((w, i) => i !== wi).map(w => w.slice(0, 5)) }); return; }   // modo borrar (los tanques no se borran)
     const o = ti >= 0 ? MAP.spots[ti] : { x: MAP.walls[wi][0], y: MAP.walls[wi][1] };
@@ -1557,7 +1568,7 @@ const Render = (() => {
   cv.addEventListener('pointerup', lift, true); cv.addEventListener('pointercancel', lift, true);
   let lastS = null;
   draw.cam = op => { if (op === 'in') edit.zoom = Math.max(0.45, edit.zoom / 1.2); else if (op === 'out') edit.zoom = Math.min(1.8, edit.zoom * 1.2); else edit.a += op === 'left' ? -0.35 : 0.35; };
-  draw.edit = (on, commit, del) => { if (on && !edit.on) { edit.a = lastOrbit; edit.zoom = 1; edit.px = edit.pz = 0; } edit.on = on; edit.commit = commit; edit.del = !!del; cv.style.touchAction = on ? 'none' : ''; if (!on) { edit.drag = edit.pan = null; cv.style.cursor = ''; camera.up.set(0, 1, 0); } };
+  draw.edit = (on, commit, del, add) => { edit.add = !!add && !del; if (on && !edit.on) { edit.a = lastOrbit; edit.zoom = 1; edit.px = edit.pz = 0; } edit.on = on; edit.commit = commit; edit.del = !!del; cv.style.touchAction = on ? 'none' : ''; if (!on) { edit.drag = edit.pan = null; cv.style.cursor = ''; camera.up.set(0, 1, 0); } };
   let lastOrbit = 0;
   function orbitCamera(s) {   // en el menú la cámara gira despacio sobre la arena
     const a = edit.on ? edit.a : (lastOrbit = s.t * 0.15), z = edit.on ? edit.zoom : 1, R = CFG.W * 0.85 * z;
@@ -1808,20 +1819,15 @@ const Menu = (() => {
     if (enterHooks[name]) enterHooks[name]();
     current = name;
     for (const s of screens) s.hidden = s.dataset.screen !== name;
-    root.classList.toggle('setup', name === 'setup'); if (name !== 'setup') { root.classList.remove('peek'); $('trash').setAttribute('aria-pressed', false); Render.edit(false); }
+    root.classList.toggle('setup', name === 'setup'); if (name !== 'setup') { root.classList.remove('peek'); $('trash').setAttribute('aria-pressed', false); $('addWall').setAttribute('aria-pressed', false); Render.edit(false); }
     const first = name === 'setup' ? $('play') : root.querySelector(`[data-screen="${name}"]`).querySelector('input, button:not(:disabled)');
     first && first.focus();
   }
-  const editHook = () => Render.edit(root.classList.contains('peek') && current === 'setup', canEdit() ? patch => change({ lay: { ...(cfg().lay || {}), ...patch } }) : lobby ? (patch, meta) => meta && lobby.onMove(meta) : null, $('trash').getAttribute('aria-pressed') === 'true');
+  const editHook = () => Render.edit(root.classList.contains('peek') && current === 'setup', canEdit() ? patch => change({ lay: { ...(cfg().lay || {}), ...patch } }) : lobby ? (patch, meta) => meta && lobby.onMove(meta) : null, $('trash').getAttribute('aria-pressed') === 'true', canEdit() && $('addWall').getAttribute('aria-pressed') === 'true');
   const curWalls = () => MAP.walls.map(w => w.slice(0, 5));
-  $('addWall').onclick = () => {   // nuevo obstáculo: siempre en el mismo sitio junto al borde (o lo más cerca posible)
-    if (!canEdit()) return; const R = CFG.R, bx = R + R - 60, by = R;
-    for (let d = 0; d < 2 * R; d += 6) for (let a = 0, n = d ? Math.ceil(2 * Math.PI * d / 6) : 1; a < n; a++) {
-      const c = [bx + Math.cos(a / n * 2 * Math.PI) * d - 13, by + Math.sin(a / n * 2 * Math.PI) * d - 13, 26, 26, 'stone'];
-      if (wallOk(c, -1, MAP.walls, MAP.spots)) return change({ lay: { ...(cfg().lay || {}), walls: [...curWalls(), c.map(v => typeof v === 'number' ? Math.round(v * 10) / 10 : v)] } });
-    }
-  };
-  $('trash').onclick = e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', on); editHook(); };
+  const toggleTool = (id, other) => e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', on); if (on) $(other).setAttribute('aria-pressed', false); editHook(); };
+  $('addWall').onclick = toggleTool('addWall', 'trash');   // modo crear: cada toque en el mapa pone un obstáculo (piedra, caja o barril)
+  $('trash').onclick = toggleTool('trash', 'addWall');
   $('peekBar').classList.add('folded');   // móvil: botones del tablero plegados (flechita ▶ = plegados, ▼ = desplegados)
   $('fold').onclick = e => { e.stopPropagation(); const f = $('peekBar').classList.toggle('folded'); $('fold').textContent = f ? '▶' : '▼'; $('fold').setAttribute('aria-expanded', String(!f)); };
   $('peek').onclick = e => { e.stopPropagation(); root.classList.remove('peek'); editHook(); };   // Back: vuelve a los ajustes
@@ -1846,8 +1852,8 @@ const Menu = (() => {
   $('dice').onclick = () => { let sd; do sd = 1 + (Math.random() * 99999 | 0); while (sd === cfg().seed); change({ seed: sd }); };
   const MODES = { ffa: 'Todos<small>contra todos</small>', teams: 'Equipos<small>por colores</small>' };
   $('modes').innerHTML = Object.keys(MODES).map(k => `<button class="count size" role="radio" data-v="${k}">${MODES[k]}</button>`).join('');
-  $('modes').onclick = e => { const b = e.target.closest('[data-v]'); if (b) change({ mode: b.dataset.v }); };
-  const markNTeams = radioRow($('nteams'), [2, 3, 4], v => `${v}<small>eq.</small>`, v => change({ nTeams: +v }));
+  $('modes').onclick = e => { const b = e.target.closest('[data-v]'); if (b) change(b.dataset.v === 'teams' ? { mode: 'teams', teams: balanced(cfg().bots, cfg().nTeams) } : { mode: b.dataset.v }); };
+  const markNTeams = radioRow($('nteams'), [2, 3, 4], v => `${v}<small>eq.</small>`, v => setTeams(+v));
   const markFF = radioRow($('ffire'), ['no', 'si'], v => v === 'si' ? 'Sí' : 'No', v => change({ ff: v === 'si' }));
   $('slots').onclick = e => {   // en equipos: tocar a un jugador lo pasa al siguiente equipo
     const li = e.target.closest('li.pick'); if (!li) return;
@@ -1855,8 +1861,18 @@ const Menu = (() => {
     if (p) change({ teams: { ...c.teams, [p.key]: (p.side + 1) % c.nTeams } });
   };
   $('gap').onchange = () => change({ gap: +$('gap').value });   // solo al soltar
-  $('botMinus').onclick = $('pbMinus').onclick = e => { e.stopPropagation(); change({ bots: cfg().bots - 1 }); };   // pb*: el bloque Bots de la vista tablero
-  $('botPlus').onclick = $('pbPlus').onclick = e => { e.stopPropagation(); change({ bots: cfg().bots + 1 }); };
+  const balanced = (bots, nTeams) => {   // equipos igualados: los humanos se quedan donde están y cada bot va al equipo con menos gente
+    const c = cfg(), cnt = Array(nTeams).fill(0), t = {};
+    for (const p of lineup(humans(), 0, { ...c, mode: 'teams', nTeams })) { cnt[p.side]++; t[p.key] = p.side; }
+    for (let i = 0; i < bots; i++) { const sd = cnt.indexOf(Math.min(...cnt)); cnt[sd]++; t['b' + i] = sd; }
+    return t;
+  };
+  const setBots = n => { const c = cfg(); change(c.mode === 'teams' ? { bots: n, teams: balanced(n, c.nTeams) } : { bots: n }); };
+  const setTeams = n => { n = clamp(n, 2, 4); change({ nTeams: n, teams: balanced(cfg().bots, n) }); };
+  $('botMinus').onclick = $('pbMinus').onclick = e => { e.stopPropagation(); setBots(cfg().bots - 1); };   // pb*/pt*: bloques Bots y Equipos de la vista tablero
+  $('botPlus').onclick = $('pbPlus').onclick = e => { e.stopPropagation(); setBots(cfg().bots + 1); };
+  $('ptMinus').onclick = e => { e.stopPropagation(); setTeams(cfg().nTeams - 1); };
+  $('ptPlus').onclick = e => { e.stopPropagation(); setTeams(cfg().nTeams + 1); };
   $('rname').oninput = () => change({ name: $('rname').value.slice(0, 24) });
   function change(patch) {
     if (!canEdit()) return;
@@ -1879,7 +1895,7 @@ const Menu = (() => {
     });
     $('botN').textContent = $('pbN').textContent = c.bots;
     $('botMinus').disabled = $('pbMinus').disabled = !edit || c.bots <= minBots(); $('botPlus').disabled = $('pbPlus').disabled = !edit || list.length >= MAX_TANKS;
-    markSize(c.map); markLevel(c.level); markNTeams(c.nTeams); $('nteams').hidden = !teams; markFF(c.ff ? 'si' : 'no'); $('ffRow').hidden = !teams; $('gapRow').hidden = !teams; $('gap').disabled = !edit; $('levels').disabled = $('dice').disabled = $('addWall').disabled = $('trash').disabled = !edit; if (document.activeElement !== $('gap')) $('gap').value = c.gap ?? 10;
+    markSize(c.map); markLevel(c.level); markNTeams(c.nTeams); $('nteams').hidden = !teams; $('ptRow').hidden = !teams; $('ptN').textContent = c.nTeams; $('ptMinus').disabled = !edit || c.nTeams <= 2; $('ptPlus').disabled = !edit || c.nTeams >= 4; markFF(c.ff ? 'si' : 'no'); $('ffRow').hidden = !teams; $('gapRow').hidden = !teams; $('gap').disabled = !edit; $('levels').disabled = $('dice').disabled = $('addWall').disabled = $('trash').disabled = !edit; if (document.activeElement !== $('gap')) $('gap').value = c.gap ?? 10;
     for (const b of $('modes').children) b.setAttribute('aria-checked', b.dataset.v === (c.mode || 'ffa'));
     for (const b of [...$('sizes').children, ...$('modes').children, ...$('nteams').children, ...$('ffire').children]) b.disabled = !edit;
     const sides = new Set(list.map(p => p.side)).size, ready = list.length >= 2 && (!teams || sides >= 2);
