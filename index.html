@@ -328,7 +328,7 @@ function loadMap(key, level = 5, who = 4, seed = 0, lay = null) {   // lay: colo
   if (lay && Array.isArray(lay.walls)) walls = lay.walls.filter(w => Array.isArray(w) && w.slice(0, 4).every(fin) && w[2] > 0 && w[3] > 0 && w[2] <= 60 && w[3] <= 60)
     .map(w => [+w[0], +w[1], +w[2], +w[3], WALL_KINDS.includes(w[4]) ? w[4] : 'stone']);
   if (lay && Array.isArray(lay.spawns)) lay.spawns.forEach((p, i) => { if (i < spots.length && Array.isArray(p) && fin(p[0]) && fin(p[1])) { const q = { x: +p[0], y: +p[1] }; if (spawnOk(q, i, spots, walls)) spots[i] = q; } });   // tanques colocados a mano
-  if (lay && Array.isArray(lay.walls)) { const ok = []; for (const w of walls) if (wallOk(w, -1, ok, spots)) ok.push(w); walls = ok; }   // nunca encima de una salida ni de otro
+  if (lay && Array.isArray(lay.walls)) { const ok = []; for (const w of walls) if (wallOk(w, -1, ok, spots, 0)) ok.push(w); walls = ok; }   // nunca encima de una salida ni de otro
   const mk = lay ? 'e' + walls.map(w => Math.round(w[0]) + ',' + Math.round(w[1])).join(';') : '';
   Object.assign(MAP, { key, level, seed, spots, walls, grid: wallGrid(walls), id: `${key}${level}s${seed}${mk}-${spots.map(p => Math.round(p.x) + ',' + Math.round(p.y)).join(';')}`});
 }
@@ -341,11 +341,11 @@ function spawnOk(q, i, spots, walls) {
   return spots.every((o, j) => j === i || Math.hypot(o.x - q.x, o.y - q.y) > 2 * r + 10);
 }
 // ¿se puede poner aquí el obstáculo i? dentro del recinto, sin tapar salidas y sin pisar otro obstáculo
-function wallOk(w, i, walls, spots) {
+function wallOk(w, i, walls, spots, gap = 6) {   // gap: separación mínima con otros obstáculos (0 = pueden tocarse, filas dibujadas)
   const [x, y, ww, hh] = w, R = CFG.R;
   for (const [cx, cy] of [[x, y], [x + ww, y], [x, y + hh], [x + ww, y + hh]]) if (Math.hypot(cx - R, cy - R) > R - 14) return false;
   if (spots.some(p => { const nx = Math.max(x, Math.min(p.x, x + ww)), ny = Math.max(y, Math.min(p.y, y + hh)); return Math.hypot(p.x - nx, p.y - ny) < CFG.tank.r + 16; })) return false;
-  return !walls.some((o, j) => j !== i && x < o[0] + o[2] + 6 && x + ww + 6 > o[0] && y < o[1] + o[3] + 6 && y + hh + 6 > o[1]);
+  return !walls.some((o, j) => j !== i && x < o[0] + o[2] + gap && x + ww + gap > o[0] && y < o[1] + o[3] + gap && y + hh + gap > o[1]);
 }
 // tipo de obstáculo (igual en servidor y navegadores: depende de su sitio): los cuadrados son a veces cajas o barriles
 function wallKind([x, y, w, h]) {
@@ -824,6 +824,23 @@ const Render = (() => {
       if (ay >= ax && ay >= az) uv.setXY(i, p.getX(i) + 0.5, p.getZ(i) + 0.5); else if (ax >= az) uv.setXY(i, p.getZ(i) + 0.5, p.getY(i) + 0.5); else uv.setXY(i, p.getX(i) + 0.5, p.getY(i) + 0.5); }
     return g;
   }
+  // caja redondeada con sus medidas reales (sin escalar después: los bordes quedan iguales en todas las aristas)
+  // normales exactas (dirección desde la caja interior): las aristas se ven suaves, las caras planas
+  function roundBox(W, H, D, r, n = 4) {
+    const S = 2 * n + 1, g = new THREE.BoxGeometry(1, 1, 1, S, S, S), p = g.attributes.position, nr = g.attributes.normal;
+    const axis = h => { const c = [-h]; for (let k = 1; k <= n; k++) c.push(-h + r * (1 - Math.cos(k * Math.PI / (2 * n)))); for (let k = n; k >= 0; k--) c.push(h - r * (1 - Math.cos(k * Math.PI / (2 * n)))); return c; };
+    const cs = [axis(W / 2), axis(H / 2), axis(D / 2)], hs = [W / 2 - r, H / 2 - r, D / 2 - r], v = [0, 0, 0], d = [0, 0, 0], dim = [W, H, D], uv = g.attributes.uv;
+    for (let i = 0; i < p.count; i++) {
+      const t0 = [p.array[i * 3], p.array[i * 3 + 1], p.array[i * 3 + 2]], na = [0, 1, 2].find(a => Math.abs(nr.array[i * 3 + a]) > 0.5);
+      for (let a = 0; a < 3; a++) { v[a] = cs[a][Math.round((p.array[i * 3 + a] + 0.5) * S)]; const c = Math.max(-hs[a], Math.min(hs[a], v[a])); d[a] = v[a] - c; v[a] = c; }
+      const L = Math.hypot(d[0], d[1], d[2]) || 1;
+      p.setXYZ(i, v[0] + d[0] / L * r, v[1] + d[1] / L * r, v[2] + d[2] / L * r); nr.setXYZ(i, d[0] / L, d[1] / L, d[2] / L);
+      for (let q = 0; q < 2; q++) { const u = uv.array[i * 2 + q];   // UV según la posición final (repartida igual por la cara, sin apretarse en los bordes)
+        const a = [[2, 1], [0, 2], [0, 1]][na][q], t1 = p.array[i * 3 + a] / dim[a];   // eje de la cara que lleva esta coordenada (como BoxGeometry)
+        uv.array[i * 2 + q] = Math.abs(u - (t0[a] + 0.5)) < Math.abs(u - (0.5 - t0[a])) ? t1 + 0.5 : 0.5 - t1; }
+    }
+    return g;
+  }
   function roundedBox(r = 0.1, seg = 4) {   // caja de 1x1x1 con las aristas redondeadas
     const g = new THREE.BoxGeometry(1, 1, 1, seg, seg, seg), p = g.attributes.position, v = new THREE.Vector3(), c = new THREE.Vector3();
     for (let i = 0; i < p.count; i++) {
@@ -857,105 +874,256 @@ const Render = (() => {
   Object.assign(sun.shadow.camera, { near: 10, far: 2000 });
   sun.shadow.mapSize.set(MAX_PR > 1.5 ? 2048 : 1024, MAX_PR > 1.5 ? 2048 : 1024); scene.add(sun);
 
-  // Campo de hierba alrededor (con manchas) y montañas azuladas al fondo
+  // Hierba de fuera (detalle pequeño): briznas y motas suaves, sin círculos; la variación grande va en los colores del terreno
   const grassTex = canvasTex(256, 256, (x, w, h) => {
-    x.fillStyle = '#6aa94a'; x.fillRect(0, 0, w, h);
-    for (let i = 0; i < 260; i++) { x.fillStyle = ['#609d42', '#78b555', '#5a9640', '#82bd5c'][i % 4]; x.globalAlpha = 0.5; x.beginPath(); x.arc(rnd() * w, rnd() * h, 4 + rnd() * 14, 0, 7); x.fill(); }
+    x.fillStyle = '#ffffff'; x.fillRect(0, 0, w, h);   // neutra: el color lo ponen los vértices (mismos verdes que el césped de la arena)
+    const soft = (c, r) => { const g = x.createRadialGradient(0, 0, 0, 0, 0, r); g.addColorStop(0, c); g.addColorStop(1, 'rgba(255,255,255,0)'); return g; };
+    for (let i = 0; i < 70; i++) { const cx = rnd() * w, cy = rnd() * h, r = 10 + rnd() * 24, c = ['rgba(205,215,195,0.5)', 'rgba(255,255,240,0.5)', 'rgba(225,230,205,0.45)'][i % 3];
+      for (const ox of [-w, 0, w]) for (const oy of [-h, 0, h]) { x.save(); x.translate(cx + ox, cy + oy); x.rotate(rnd() * 3); x.scale(1.7, 0.8); x.fillStyle = soft(c, r); x.fillRect(-r, -r, 2 * r, 2 * r); x.restore(); } }
+    x.lineCap = 'round'; x.lineWidth = 1.4;
+    for (let i = 0; i < 900; i++) { const x0 = rnd() * w, y0 = rnd() * h, L = 3 + rnd() * 5, t = -Math.PI / 2 + (rnd() - 0.5) * 1.2; x.strokeStyle = rnd() < 0.5 ? '#d2dbc8' : '#ffffff'; x.globalAlpha = 0.5;
+      for (const ox of [-w, 0, w]) for (const oy of [-h, 0, h]) { x.beginPath(); x.moveTo(x0 + ox, y0 + oy); x.lineTo(x0 + ox + Math.cos(t) * L, y0 + oy + Math.sin(t) * L); x.stroke(); } }
     x.globalAlpha = 1;
   }, true);
-  grassTex.repeat.set(40, 40);
-  const outer = new THREE.Mesh(new THREE.PlaneGeometry(12000, 12000), new THREE.MeshLambertMaterial({ map: grassTex }));
-  outer.rotation.x = -Math.PI / 2; outer.position.y = -1; outer.receiveShadow = true; scene.add(outer);
-  {   // montañas lejanas: conos de pocas caras, azules por la distancia, alguna con nieve
-    const N = 34, geo = facet(new THREE.ConeGeometry(1, 1, 6)), far = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: '#7d9cc9' }), N);
-    const snow = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: '#eef4fb' }), N), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), T = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
-    for (let i = 0; i < N; i++) {
-      const a = i / N * Math.PI * 2 + rnd() * 0.12, d = 4300 + rnd() * 600, h = 500 + rnd() * 700, r = 500 + rnd() * 400;
-      Q.setFromAxisAngle(Y, rnd() * 3); far.setMatrixAt(i, M.compose(T.set(Math.cos(a) * d, h / 2 - 20, Math.sin(a) * d), Q, S.set(r, h, r)));
-      snow.setMatrixAt(i, M.compose(T.set(Math.cos(a) * d, h - h * 0.14 - 18, Math.sin(a) * d), Q, S.set(r * 0.29, h * 0.29, r * 0.29)));
-    }
-    scene.add(far, snow);
-  }
   let level = null, levelKey = null;
   function decor(R) {   // decorado que depende del tamaño del mapa: colinas con pinos, rocas, hierba y el faro
     const g = new THREE.Group(), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), T = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
     const inst = (geo, material, list, shadow) => { const m = new THREE.InstancedMesh(geo, material, list.length);
       list.forEach(([x, y, z, sx, sy, sz, rot], i) => m.setMatrixAt(i, M.compose(T.set(x, y, z), Q.setFromAxisAngle(Y, rot || 0), S.set(sx, sy, sz)))); m.castShadow = !!shadow; m.receiveShadow = true; g.add(m); return m; };
     const ring = (a, d) => [Math.cos(a) * d, Math.sin(a) * d];
-    // colinas verdes redondas
-    const hills = []; for (let i = 0; i < 22; i++) { const a = i / 22 * Math.PI * 2 + rnd() * 0.2, [x, z] = ring(a, R + 1500 + rnd() * 1100), r = 220 + rnd() * 260; hills.push([x, -r * 0.62, z, r * 1.6, r, r * 1.6]); }
-    const hillTex = grassTex.clone(); hillTex.needsUpdate = true; hillTex.repeat.set(14, 6);   // misma hierba que el campo
-    const hillMat = new THREE.MeshLambertMaterial({ map: hillTex });
-    inst(new THREE.SphereGeometry(1, 20, 12), hillMat, hills);
-    // pinos: en grupos por el campo y sobre las colinas
-    const trees = [];
-    for (let i = 0; i < 150; i++) { const a = rnd() * Math.PI * 2, d = R + 160 + Math.pow(rnd(), 0.6) * 2000, [x, z] = ring(a, d), s = 0.8 + rnd() * 0.7; trees.push([x, 0, z, s, s, s, rnd() * 3]); }
-    const trunk = [], low = [], high = [], top = [];
-    for (const [x, , z, s, , , r] of trees) { trunk.push([x, 12 * s, z, 5 * s, 24 * s, 5 * s, r]);
-      if (rnd() < 0.4) { low.push([x, 46 * s, z, 32 * s, 50 * s, 32 * s, r]); high.push([x, 78 * s, z, 24 * s, 42 * s, 24 * s, r]); top.push([x, 106 * s, z, 15 * s, 34 * s, 15 * s, r]); }   // pino de 3 pisos
-      else { low.push([x, 52 * s, z, 30 * s, 60 * s, 30 * s, r]); high.push([x, 90 * s, z, 21 * s, 46 * s, 21 * s, r]); } }
-    inst(new THREE.CylinderGeometry(1, 1, 1, 6), mat('#7a5534'), trunk);
-    inst(facet(new THREE.ConeGeometry(1, 1, 7)), new THREE.MeshLambertMaterial({ color: '#2f8a45' }), low);
-    inst(facet(new THREE.ConeGeometry(1, 1, 7)), new THREE.MeshLambertMaterial({ color: '#3aa052' }), high);
-    inst(facet(new THREE.ConeGeometry(1, 1, 7)), new THREE.MeshLambertMaterial({ color: '#46b25e' }), top);
+    // terreno de fuera: plano junto a la arena y cada vez más ondulado con la distancia (colinas orgánicas, sin esferas)
+    const sm = t => t * t * (3 - 2 * t);
+    const H = (x, z) => { const d = Math.hypot(x, z), t = sm(clamp((d - R - 40) / 2600, 0, 1));
+      return -1 + t * t * 50 + t * (Math.max(0, fbm2(x / 820 + 3, z / 820, 5) - 0.3) * 380 * t + (fbm2(x / 230, z / 230, 6) - 0.45) * 70 + (fbm2(x / 70, z / 70, 9) - 0.5) * 10); };
+    { const AS = 200, rings = []; for (let r = R - 2; r < 7200; r += Math.max(10, r * 0.055)) rings.push(r);
+      const pos = [], col = [], uv = [], idx = [], c = new THREE.Color(), G = ['#5c7f37', '#68893f', '#739346', '#7f9b4e'].map(h => new THREE.Color(h)), dry = new THREE.Color('#9aa25a');
+      rings.forEach((r, k) => { for (let a = 0; a <= AS; a++) { const ang = a / AS * Math.PI * 2, x = Math.cos(ang) * r, z = Math.sin(ang) * r, y = k ? H(x, z) : -1;
+        pos.push(x, y, z); uv.push(x / 240, z / 240);
+        const m = clamp((fbm2(x / 420, z / 420, 8) - 0.2) * 1.7, 0, 0.999) * 3, i0 = Math.min(2, m | 0); c.copy(G[i0]).lerp(G[i0 + 1], m - i0);   // variación grande: zonas de distinto verde
+        c.lerp(dry, sm(clamp((fbm2(x / 300 + 7, z / 300, 4) - 0.55) / 0.2, 0, 1)) * 0.45);                   // alguna zona más seca
+        c.multiplyScalar(0.94 + (fbm2(x / 90, z / 90, 2) - 0.5) * 0.3 + clamp(y / 900, 0, 0.12));            // variación media y cumbres algo más claras
+        col.push(c.r, c.g, c.b); } });
+      for (let k = 0; k < rings.length - 1; k++) for (let a = 0; a < AS; a++) { const p0 = k * (AS + 1) + a, p1 = p0 + 1, q0 = p0 + AS + 1, q1 = q0 + 1; idx.push(p0, p1, q0, p1, q1, q0); }
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals();
+      const land = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: grassTex, vertexColors: true })); land.receiveShadow = true; g.add(land); }
+    // cordilleras lejanas: una franja continua con picos de ruido (nada de conos sueltos), caras planas y nieve en lo alto
+    for (const [dist, dep, h0, h1, seed, base] of [[4150, 700, 380, 1050, 31, '#7d9cc9'], [4900, 800, 520, 1400, 57, '#9fb7da']]) {
+      const AS = 220, prof = [[-0.5, 0], [-0.22, 0.5], [0, 1], [0.28, 0.72], [0.6, 0.25]], pos = [], idx = [];
+      const peak = ang => { const cx = Math.cos(ang), cz = Math.sin(ang), n = fbm2(cx * 5 + 9, cz * 5 + 9, seed), rdg = 1 - Math.abs(vNoise(cx * 14 + 3, cz * 14 + 3, seed + 1) * 2 - 1);
+        return h0 + (h1 - h0) * clamp(n * 1.25 - 0.2, 0, 1) ** 1.3 * (0.65 + 0.35 * rdg); };
+      for (let a = 0; a <= AS; a++) { const ang = a / AS * Math.PI * 2, pk = peak(ang);
+        prof.forEach(([o, f], q) => { const j = (vNoise(a * 0.7, q * 3.1, seed + 2) - 0.5), r = dist + o * dep + j * 90, an = ang + j * 0.006;
+          pos.push(Math.cos(an) * r, q === 0 || q === prof.length - 1 ? -30 + f * pk : f * pk * (0.85 + 0.3 * vNoise(a * 1.3, q, seed + 3)), Math.sin(an) * r); }); }
+      const np = prof.length; for (let a = 0; a < AS; a++) for (let q = 0; q < np - 1; q++) { const p0 = a * np + q, p1 = p0 + 1, q0 = p0 + np, q1 = q0 + 1; idx.push(p0, p1, q0, p1, q1, q0); }
+      let geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo = facet(geo);
+      for (let k = 0, N0 = geo.attributes.normal; k < N0.count; k++) if (!(Math.abs(N0.getY(k)) <= 1)) N0.setXYZ(k, 0, 1, 0);   // triángulos degenerados: sin normal NaN (se verían negros)
+      const P3 = geo.attributes.position, N3 = geo.attributes.normal, col = [], cb = new THREE.Color(base), cs = new THREE.Color('#eef4fb'), cd = new THREE.Color(base).multiplyScalar(0.86);
+      for (let t = 0; t < P3.count; t += 3) { const y = (P3.getY(t) + P3.getY(t + 1) + P3.getY(t + 2)) / 3, ny = Math.abs(N3.getY(t)), c = y > h1 * 0.62 && ny > 0.3 ? cs : y < h1 * 0.22 ? cd : cb;
+        for (let v = 0; v < 3; v++) col.push(c.r, c.g, c.b); }
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })));
+    }
+    // pinos como en el concept: esbeltos, de varios pisos con la falda en picos, dos tonos por la luz (caras planas)
+    const pineGeo = (tiers, seed) => { const rr = (() => { let q = seed; return () => (q = (q * 16807) % 2147483647) / 2147483647; })(), pos = [], nor = [], col = [];
+      const add = (geo, hex) => { geo = facet(geo); const c = new THREE.Color(hex), P2 = geo.attributes.position, N2 = geo.attributes.normal;
+        for (let k = 0; k < P2.count; k++) { pos.push(P2.getX(k), P2.getY(k), P2.getZ(k)); nor.push(N2.getX(k), N2.getY(k), N2.getZ(k)); col.push(c.r, c.g, c.b); } };
+      const tr = new THREE.CylinderGeometry(0.035, 0.05, 0.24, 6); tr.translate(0, 0.12, 0); add(tr, '#6b4a2e');
+      const greens = ['#2b7343', '#33834b', '#3d9555', '#48a65f'];
+      for (let i = 0; i < tiers; i++) { const f = i / tiers, rad = 0.31 * (1 - f * 0.7), hh = 0.4 * (1 - f * 0.3), y0 = 0.17 + f * 0.62;
+        const cone = new THREE.ConeGeometry(rad, hh, 8, 1), P2 = cone.attributes.position;
+        for (let k = 0; k < P2.count; k++) { const x = P2.getX(k), y = P2.getY(k), z = P2.getZ(k), r = Math.hypot(x, z);
+          if (y < -hh / 2 + 1e-4 && r > 1e-4) { const seg = Math.round(Math.atan2(z, x) / (Math.PI / 4)) & 1, sc = seg ? 0.76 : 1;   // falda en picos: unos salen y bajan, otros entran
+            P2.setXYZ(k, x * sc, y + (seg ? 0.035 : -0.03), z * sc); } }
+        cone.rotateY(rr() * 3); cone.translate(0, y0 + hh / 2, 0); add(cone, greens[Math.min(3, i + (tiers < 4 ? 1 : 0))]); }
+      const g2 = new THREE.BufferGeometry(); g2.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g2.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g2.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); return g2; };
+    const treeMat = new THREE.MeshLambertMaterial({ vertexColors: true }), T3 = [], T4 = [], L = GRASS_GEOS.map(() => []);
+    for (let c = 0; c < 46; c++) { const a = rnd() * Math.PI * 2, d = R + 190 + Math.pow(rnd(), 0.7) * 2100, n = 2 + (rnd() * 5 | 0);   // en grupitos
+      for (let k = 0; k < n; k++) { const [x, z] = ring(a, d), ox = (rnd() - 0.5) * 140, oz = (rnd() - 0.5) * 140, X = x + ox, Z = z + oz;
+        if (Math.hypot(X, Z) < R + 150 || [0, 1, 2, 3].some(q => Math.hypot(X - Math.cos(q * Math.PI / 2) * (R + 1300), Z - Math.sin(q * Math.PI / 2) * (R + 1300)) < 130)) continue;   // nunca junto a un faro
+        const s = 0.75 + rnd() * 0.7, h = 150 * s, wd = h * (0.8 + rnd() * 0.25); (rnd() < 0.55 ? T4 : T3).push([X, H(X, Z) - 2, Z, wd, h, wd, rnd() * 7]);
+        for (let q = 0; q < 2; q++) { const ga = rnd() * 7, gd = 6 + rnd() * 14; grassPatch(L, X + Math.cos(ga) * gd, Z + Math.sin(ga) * gd, 1.5 + rnd() * 0.9, rnd, false, H(X, Z)); } } }   // hierba al pie
+    inst(pineGeo(3, 5), treeMat, T3, true); inst(pineGeo(4, 9), treeMat, T4, true);
     // rocas grises fuera de la arena y piedrecitas dentro
-    const rocks = []; for (let i = 0; i < 40; i++) { const [x, z] = ring(rnd() * 7, R + 40 + rnd() * 500), s = 10 + rnd() * 26; rocks.push([x, s * 0.25, z, s * 1.3, s * 0.8, s, rnd() * 3]); }
-    inst(facet(new THREE.DodecahedronGeometry(1, 0)), new THREE.MeshLambertMaterial({ color: '#8b9097' }), rocks);
+    const rocks = []; for (let i = 0; i < 40; i++) { const [x, z] = ring(rnd() * 7, R + 40 + rnd() * 500), s = 10 + rnd() * 26; rocks.push([x, s * 0.25 + H(x, z), z, s * 1.3, s * 0.8, s, rnd() * 3]); }
+    inst(facet(new THREE.DodecahedronGeometry(1, 0)), new THREE.MeshLambertMaterial({ color: '#747880', emissive: '#303236' }), rocks);   // emissive: la cara en sombra nunca queda muy oscura
     // matas de hierba: junto al muro (por fuera) y al pie de los bloques
-    const tufts = []; const tuft = (x, z, s) => { for (let k = 0; k < 3; k++) tufts.push([x + (rnd() - 0.5) * 6 * s, 5 * s, z + (rnd() - 0.5) * 6 * s, 2.2 * s, 10 * s, 2.2 * s, rnd() * 3]); };
-    for (let i = 0; i < 108; i++) { const [x, z] = ring(rnd() * 7, R + 22 + rnd() * 160); tuft(x, z, 1 + rnd()); }
-    inst(facet(new THREE.ConeGeometry(1, 1, 4)), new THREE.MeshLambertMaterial({ color: '#5fae3e' }), tufts);
+    for (let i = 0; i < 108; i++) { const [x, z] = ring(rnd() * 7, R + 22 + rnd() * 160); grassPatch(L, x, z, 0.8 + rnd() * 0.8, rnd, rnd() < 0.3, H(x, z)); }
+    GRASS_GEOS.forEach((geo, i) => inst(geo, tuftMat, L[i]));
     // faro sobre una colina
     const lh = canvasTex(64, 256, (x, w, h) => { for (let i = 0; i < 6; i++) { x.fillStyle = i % 2 ? '#ffffff' : '#d94040'; x.fillRect(0, i * h / 6, w, h / 6); } });
     for (let q = 0; q < 4; q++) {   // un faro en cada punto cardinal
       const [lx, lz] = ring(q * Math.PI / 2, R + 1300);
-      const tower = new THREE.Mesh(new THREE.CylinderGeometry(26, 36, 190, 16), new THREE.MeshLambertMaterial({ map: lh })); tower.position.set(lx, 95, lz);
-      const cab = new THREE.Mesh(new THREE.CylinderGeometry(24, 24, 30, 12), mat('#f6e7a8')); cab.position.set(lx, 205, lz);
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(32, 34, 12), mat('#c43a3a')); roof.position.set(lx, 237, lz);
-      const base = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), hillMat); base.scale.set(260, 60, 260); base.position.set(lx, -10, lz);
-      g.add(tower, cab, roof, base);
+      const tower = new THREE.Mesh(new THREE.CylinderGeometry(26, 36, 190, 16), new THREE.MeshLambertMaterial({ map: lh })); tower.position.set(lx, 95 + H(lx, lz) - 8, lz);
+      const cab = new THREE.Mesh(new THREE.CylinderGeometry(24, 24, 30, 12), mat('#f6e7a8')); cab.position.set(lx, 205 + H(lx, lz) - 8, lz);
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(32, 34, 12), mat('#c43a3a')); roof.position.set(lx, 237 + H(lx, lz) - 8, lz);
+      g.add(tower, cab, roof);
     }
     return g;
   }
   // Lo que cambia al editar la arena: piedrecitas, matas junto a los obstáculos y al borde (el resto del decorado no se toca)
-  const pebbleGeo = facet(new THREE.DodecahedronGeometry(1, 0)), pebbleMat = new THREE.MeshLambertMaterial({ color: '#8b9097' });
-  const tuftGeo = facet(new THREE.ConeGeometry(1, 1, 4)), tuftMat = new THREE.MeshLambertMaterial({ color: '#5fae3e' });
+  const pebbleGeo = facet(new THREE.DodecahedronGeometry(1, 0)), pebbleMat = new THREE.MeshLambertMaterial({ color: '#747880', emissive: '#303236' });
+  // césped como en el concept: hojas finas y puntiagudas, claras por las dos caras (cada triángulo va dos veces, con la misma normal hacia arriba)
+  const grassGeo = (nB, seed, spread) => {
+    const pos = [], col = [], nor = [], base = new THREE.Color('#62883c'), mid = new THREE.Color('#678d3f'), tip = new THREE.Color('#6d9343'), r = (() => { let q = seed; return () => (q = (q * 16807) % 2147483647) / 2147483647; })();
+    for (let b = 0; b < nB; b++) {
+      const a = nB > 1 ? b / nB * Math.PI * 2 + r() * 0.6 : r() * 7, h = 0.6 + r() * 0.4, lean = nB > 1 ? 0.25 + r() * 0.35 : 0.15 + r() * 0.25, wd = 0.11 + r() * 0.05, ox = Math.cos(a) * spread, oz = Math.sin(a) * spread;
+      const dx = Math.cos(a), dz = Math.sin(a), px = -dz * wd, pz = dx * wd;
+      const P0 = [ox - px, 0, oz - pz], P1 = [ox + px, 0, oz + pz], M0 = [ox + dx * lean * 0.45 - px * 0.7, h * 0.55, oz + dz * lean * 0.45 - pz * 0.7], M1 = [ox + dx * lean * 0.45 + px * 0.7, h * 0.55, oz + dz * lean * 0.45 + pz * 0.7], T = [ox + dx * lean, h, oz + dz * lean];
+      const tri = (A, cA, B, cB, C, cC) => { for (const [U, cU] of [[A, cA], [B, cB], [C, cC], [A, cA], [C, cC], [B, cB]]) { pos.push(...U); col.push(cU.r, cU.g, cU.b); nor.push(0.15 * dx, 1, 0.15 * dz); } };
+      tri(P0, base, P1, base, M1, mid); tri(P0, base, M1, mid, M0, mid); tri(M0, mid, M1, mid, T, tip);
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.normalizeNormals(); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); return g;
+  };
+  const tuftGeo = grassGeo(7, 11, 0.12), tuft3Geo = grassGeo(3, 23, 0.08), bladeGeo = grassGeo(1, 5, 0), blade2Geo = grassGeo(1, 41, 0), tuftMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const GRASS_GEOS = [tuftGeo, tuft3Geo, bladeGeo, blade2Geo];
+  // una "mancha" de césped: a veces una mata con hojas sueltas alrededor, a veces solo unas pocas hojas sueltas
+  function grassPatch(L, x, z, s, rand, onlyLoose, y = 0) {
+    const put = (gi, px, pz, k) => L[gi].push([px, y, pz, 7 * s * k, 10.5 * s * k, 7 * s * k, rand() * 7]);
+    if (!onlyLoose) put(rand() < 0.7 ? 0 : 1, x, z, 0.8 + rand() * 0.4);
+    for (let i = 0, n = (onlyLoose ? 2 : 1) + (rand() * 3 | 0); i < n; i++) { const a = rand() * 7, d = (3 + rand() * 7) * s; put(rand() < 0.25 ? 1 : 2 + (rand() * 2 | 0), x + Math.cos(a) * d, z + Math.sin(a) * d, 0.55 + rand() * 0.45); }
+  }
   function arenaDecor(R) {
     const g = new THREE.Group(), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), T = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
     const inst = (geo, material, list) => { if (!list.length) return; const m = new THREE.InstancedMesh(geo, material, list.length);
       list.forEach(([x, y, z, sx, sy, sz, rot], i) => m.setMatrixAt(i, M.compose(T.set(x, y, z), Q.setFromAxisAngle(Y, rot || 0), S.set(sx, sy, sz)))); m.receiveShadow = true; g.add(m); };
     const ring = (a, d) => [Math.cos(a) * d, Math.sin(a) * d];
-    const rocks = []; for (let i = 0; i < 35; i++) { const [x, z] = ring(rnd() * 7, Math.sqrt(rnd()) * (R - 20)), s = 2 + rnd() * 2.5; if (!hitsWall(x + R, z + R, s + 4)) rocks.push([x, s * 0.2, z, s * 1.4, s * 0.7, s, rnd() * 3]); }
+    const rocks = []; for (let i = 0, nR = Math.round(35 * (R / 280) ** 2 * (R >= 500 ? 0.55 : 1)); i < nR; i++) { const [x, z] = ring(rnd() * 7, Math.sqrt(rnd()) * (R - 20)), s = 2 + rnd() * 2.5;
+      if (R >= 500 && rnd() > 0.2 && rocks.some(o => Math.hypot(o[0] - x, o[2] - z) < 40)) continue;   // L y XL: más sueltas (solo a veces juntas)
+      if (!hitsWall(x + R, z + R, s + 4) && rnd() < calm(x + R, z + R, R)) rocks.push([x, s * 0.2, z, s * 1.4, s * 0.7, s, rnd() * 3]); }
     inst(pebbleGeo, pebbleMat, rocks);
-    const tufts = []; const tuft = (x, z, s) => { for (let k = 0; k < 3; k++) tufts.push([x + (rnd() - 0.5) * 6 * s, 5 * s, z + (rnd() - 0.5) * 6 * s, 2.2 * s, 10 * s, 2.2 * s, rnd() * 3]); };
-    for (const [wx, wy, ww, wh] of MAP.walls) for (let j = 0; j < 2; j++) if (rnd() < (j ? 0.12 : 0.6)) { const [px, pz] = P(wx + (rnd() < 0.5 ? -2 : ww + 2), wy + rnd() * wh); tuft(px, pz, 0.8); }   // al pie de los bloques
-    for (let i = 0, nB = Math.round(2 * Math.PI * R / 34); i < nB; i++) { const [x, z] = ring(rnd() * 7, R - 3 - rnd() * 5); tuft(x, z, 0.7 + rnd() * 0.4); }   // pegadas al muro del borde, por dentro
-    inst(tuftGeo, tuftMat, tufts);
+    const L = GRASS_GEOS.map(() => []), gf = grassField(R);
+    for (const b of gf.B) {   // hojas solo encima del césped pintado, y todas las manchas pintadas llevan alguna
+      const n = b.kind === 'rect' ? (b.w[4] === 'crate' ? 1 : Math.round((b.w[2] + b.w[3]) / 16) + 1) : b.kind === 'round' ? 1 : Math.round(b.rad / (b.kind === 'edge' ? 14 : 9)) + 1;
+      for (let k = 0, tries = 0; k < n && tries < n * 14; tries++) {
+        let X, Y;
+        if (b.kind === 'rect') { const [wx, wy, ww, wh] = b.w, side = rnd() * 4 | 0, o = 1.5 + rnd() * b.rad * 0.55;   // pegadas a la base del obstáculo
+          X = side === 0 ? wx - o : side === 1 ? wx + ww + o : wx + rnd() * ww; Y = side === 2 ? wy - o : side === 3 ? wy + wh + o : wy + rnd() * wh; }
+        else if (b.kind === 'round') { const a = rnd() * 7, d = b.rr + 1.5 + rnd() * b.rad * 0.5; X = b.X + Math.cos(a) * d; Y = b.Y + Math.sin(a) * d; }
+        else { const a = rnd() * 7, d = Math.sqrt(rnd()) * b.rad * 0.8; X = b.X + Math.cos(a) * d; Y = b.Y + Math.sin(a) * d; }
+        if (gf.at(X, Y) < 0.5 || hitsWall(X, Y, 1) || !inArena(X, Y, 2)) continue;
+        const [px, pz] = P(X, Y); grassPatch(L, px, pz, (b.kind === 'edge' ? 0.7 : 0.75) + rnd() * 0.35, rnd, rnd() < 0.3); k++;
+      }
+    }
+    GRASS_GEOS.forEach((geo, i) => inst(geo, tuftMat, L[i]));
     return g;
   }
   const sandBase = {};
+  // ruido suave (value noise + fbm) y zonas de descanso: calm(X, Y, R) = 0 en las zonas despejadas de detalle, 1 donde hay detalle
+  const nHash = (i, j, sd) => { let q = Math.imul(i, 374761393) + Math.imul(j, 668265263) + sd | 0; q = Math.imul(q ^ (q >>> 13), 1274126177); return ((q ^ (q >>> 16)) >>> 0) / 4294967296; };
+  const vNoise = (px, py, sd) => { const i = Math.floor(px), j = Math.floor(py), fx = px - i, fy = py - j, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    const a = nHash(i, j, sd), b = nHash(i + 1, j, sd), c = nHash(i, j + 1, sd), d = nHash(i + 1, j + 1, sd); return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; };
+  const fbm2 = (px, py, sd) => vNoise(px, py, sd) * 0.6 + vNoise(px * 2.1 + 5.3, py * 2.1 + 1.7, sd) * 0.28 + vNoise(px * 4.7 + 9.1, py * 4.7 + 3.3, sd) * 0.12;
+  const calm = (X, Y, R) => { const t = Math.min(1, Math.max(0, (fbm2(X / 240, Y / 240, R * 7 + 1) - 0.4) / 0.16)); return t * t * (3 - 2 * t); };   // ~35 % del suelo en reposo, en manchas amplias
+  // textura de arena pintada (de Ella, con el color ajustado a #c99652): se mezcla sobre el barro, sobre todo junto a obstáculos y borde
+  const SAND_IMG = new Image(); SAND_IMG.onload = () => { if (groundTex) levelKey = null; };   // si llega tarde, se rehace el suelo
+  SAND_IMG.src = 'data:image/jpeg;base64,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';
+  let grassPat = null;
+  // césped del suelo de la arena: una sola lista de manchas para pintarlo y para poner las hojas encima (siempre coinciden)
+  function grassField(R) {
+    const c = grassField.c; if (c && c.id === MAP.id && c.R === R) return c;
+    const r2 = (() => { let q = 97 + R; return () => (q = (q * 16807) % 2147483647) / 2147483647; })(), B = [];
+    const lush = (X, Y) => { const t = clamp((fbm2(X / 330, Y / 330, R + 33) - 0.32) / 0.36, 0, 1); return t * t * (3 - 2 * t); };   // macro: zonas grandes donde crece más (1) o menos (0) césped
+    for (let i = 0, n = Math.round(2 * Math.PI * R / 22); i < n; i++) {   // franja junto al muro del borde, a trozos
+      const ang = i / n * Math.PI * 2 + r2() * 0.1, v = fbm2(Math.cos(ang) * 4, Math.sin(ang) * 4, R) + (lush(R + Math.cos(ang) * R, R + Math.sin(ang) * R) - 0.5) * 0.35;
+      if (v > 0.46) B.push({ kind: 'edge', X: R + Math.cos(ang) * (R - 2), Y: R + Math.sin(ang) * (R - 2), rad: 14 + r2() * 14, a: 0.55 + (v - 0.46) * 1.2 });
+    }
+    for (const w of MAP.walls) {   // al pie de los obstáculos: sigue su forma y lo rodea, a trozos; sobre todo en la piedra
+      const cx = w[0] + w[2] / 2, cy = w[1] + w[3] / 2, L = lush(cx, cy), stone = !w[4] || w[4] === 'stone', q = r2();
+      if (stone ? q > 0.3 + 0.7 * L : q > 0.2 * L) continue;                  // barriles y cajas: casi nunca, y poco
+      const rad = stone ? (9 + r2() * 8) * (0.7 + 0.6 * L) : 6 + r2() * 5, a = stone ? 0.75 + 0.25 * L : 0.6;
+      B.push(w[4] === 'barrel' ? { kind: 'round', X: cx, Y: cy, rr: w[2] * BARREL_R, rad, a } : { kind: 'rect', X: cx, Y: cy, w, rad, a });
+    }
+    for (let i = 0, n = Math.round(8 * (R / 280) ** 2); i < n; i++) {   // y alguna suelta por el campo, en las zonas de más césped
+      const ang = r2() * 7, d = Math.sqrt(r2()) * (R - 40), X = R + Math.cos(ang) * d, Y = R + Math.sin(ang) * d;
+      if (calm(X, Y, R) > 0.5 && r2() < lush(X, Y)) B.push({ kind: 'loose', X, Y, rad: 16 + r2() * 16, a: 0.55 + r2() * 0.2 });
+    }
+    const dist = (b, X, Y) => b.kind === 'rect' ? Math.hypot(Math.max(b.w[0] - X, 0, X - b.w[0] - b.w[2]), Math.max(b.w[1] - Y, 0, Y - b.w[1] - b.w[3]))
+      : b.kind === 'round' ? Math.max(0, Math.hypot(X - b.X, Y - b.Y) - b.rr) : Math.hypot(X - b.X, Y - b.Y);
+    const ext = b => b.kind === 'rect' ? Math.max(b.w[2], b.w[3]) / 2 * 1.42 + b.rad : b.kind === 'round' ? b.rr + b.rad : b.rad;
+    const N = Math.min(1024, Math.round(R * 1.3)), span = 2 * (R + 2), cell = span / N, toX = i => R - (R + 2) + (i + 0.5) * cell, toI = X => (X - R + R + 2) / cell;
+    const field = new Float32Array(N * N), A = new Float32Array(N * N);
+    for (const b of B) { const e = ext(b), i0 = Math.max(0, toI(b.X - e) | 0), i1 = Math.min(N - 1, toI(b.X + e) + 1 | 0), j0 = Math.max(0, toI(b.Y - e) | 0), j1 = Math.min(N - 1, toI(b.Y + e) + 1 | 0);
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const X = toX(i), Y = toX(j), d = dist(b, X, Y); let v;
+        if (b.kind === 'rect' || b.kind === 'round') {   // obstáculo: césped seguro en la base y un poco fuera; más lejos, lenguas y manchas irregulares
+          const re = b.rad * (0.15 + 1.25 * fbm2(X / 15, Y / 15, 17 + (b.X | 0))), f = 1 - d / re, core = clamp(1 - (d - 2.5) / 2.5, 0, 1);
+          v = Math.max(core * 1.05, f > 0 ? b.a * f * (2 - f) : 0) * (d < 5 ? 1 : 0.85 + 0.3 * fbm2(X / 6, Y / 6, 23)); }
+        else { const f = 1 - d / b.rad; if (f <= 0) continue; v = b.a * f * (2 - f); }
+        if (v > field[j * N + i]) field[j * N + i] = v; } }
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const fv = field[j * N + i]; if (fv <= 0) continue;
+      const X = toX(i), Y = toX(j), v = fv * 1.3 + (fbm2(X / 7, Y / 7, 3) - 0.5) * 1.1 - 0.3, t = Math.min(1, Math.max(0, v / 0.3));   // ruido fino + contraste: borde roto, como hierba
+      A[j * N + i] = t * t * (3 - 2 * t); }
+    const at = (X, Y) => { const i = Math.floor(toI(X)), j = Math.floor(toI(Y)); return i < 0 || j < 0 || i >= N || j >= N ? 0 : A[j * N + i]; };
+    return grassField.c = { id: MAP.id, R, B, N, A, at, dist };
+  }
+  function grassOnSand(x, w, h, R) {   // césped pintado en el suelo: integra la hierba y los bloques con la arena; borde con ruido y contraste, como hierba
+    const kk = (w / 2) / (R + 2), gf = grassField(R), N = gf.N, mk = document.createElement('canvas'); mk.width = mk.height = N;
+    const mc = mk.getContext('2d'), id = mc.createImageData(N, N), D = id.data;
+    for (let q = 0; q < N * N; q++) D[q * 4 + 3] = 255 * 0.68 * gf.A[q];
+    mc.putImageData(id, 0, 0);
+    if (!grassPat) grassPat = (() => {   // césped pintado: base verde con hojitas claras y oscuras (tileable)
+      const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'); g.fillStyle = '#6c8c42'; g.fillRect(0, 0, 128, 128);
+      const rr = (() => { let q = 3; return () => (q = (q * 16807) % 2147483647) / 2147483647; })(); g.lineCap = 'round';
+      for (let i = 0; i < 260; i++) { const x0 = rr() * 128, y0 = rr() * 128, L = 4 + rr() * 6, t = -Math.PI / 2 + (rr() - 0.5) * 1.2; g.strokeStyle = rr() < 0.5 ? '#557533' : '#87a557'; g.globalAlpha = 0.6; g.lineWidth = 1.6;
+        for (const ox of [-128, 0, 128]) for (const oy of [-128, 0, 128]) { g.beginPath(); g.moveTo(x0 + ox, y0 + oy); g.lineTo(x0 + ox + Math.cos(t) * L, y0 + oy + Math.sin(t) * L); g.stroke(); } }
+      return c; })();
+    const tc = document.createElement('canvas'); tc.width = w; tc.height = h; const t = tc.getContext('2d'), sc = 40 * kk / 128;
+    t.setTransform(sc, 0, 0, sc, 0, 0); t.fillStyle = t.createPattern(grassPat, 'repeat'); t.fillRect(0, 0, w / sc, h / sc); t.setTransform(1, 0, 0, 1, 0, 0);
+    t.globalCompositeOperation = 'destination-in'; t.imageSmoothingEnabled = true; t.drawImage(mk, 0, 0, w, h);
+    x.drawImage(tc, 0, 0);
+  }
+  function blendSand(x, w, h, R) {
+    const N = 200, kk = (w / 2) / (R + 2), TILE = 450;                        // TILE: unidades del mundo que ocupa la textura
+    const hs = (i, j) => { let q = Math.imul(i, 374761393) + Math.imul(j, 668265263) + R | 0; q = Math.imul(q ^ (q >>> 13), 1274126177); return ((q ^ (q >>> 16)) >>> 0) / 4294967296; };
+    const vn = (px, py) => { const i = Math.floor(px), j = Math.floor(py), fx = px - i, fy = py - j, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+      const a = hs(i, j), b = hs(i + 1, j), c = hs(i, j + 1), d = hs(i + 1, j + 1); return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; };
+    const fbm = (px, py) => vn(px, py) * 0.6 + vn(px * 2.1 + 5.3, py * 2.1 + 1.7) * 0.28 + vn(px * 4.7 + 9.1, py * 4.7 + 3.3) * 0.12;
+    const mk = document.createElement('canvas'); mk.width = mk.height = N; const mc = mk.getContext('2d'), id = mc.createImageData(N, N), D = id.data;
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const X = R + ((i + 0.5) / N * w - w / 2) / kk, Y = R + ((j + 0.5) / N * h - h / 2) / kk;
+      let dn = R - Math.hypot(X - R, Y - R);                                     // distancia al muro del borde
+      for (const [wx, wy, ww, wh] of MAP.walls) { const dx = Math.max(wx - X, 0, X - wx - ww), dy = Math.max(wy - Y, 0, Y - wy - wh); dn = Math.min(dn, Math.hypot(dx, dy)); }
+      const near = Math.exp(-Math.max(0, dn) / 55);                              // 1 pegado al obstáculo, ~0 a 100 unidades
+      const v = near * 1.15 + (fbm(X / 110, Y / 110) - 0.5) * 2.4 + (fbm(X / 22 + 40, Y / 22) - 0.5) * 0.2;   // + manchas sueltas en lo despejado + borde roto
+      const a = Math.min(1, Math.max(0, (v + 0.15) / 1.3)); D[(j * N + i) * 4 + 3] = 255 * 0.95 * a;   // rampa larga: transición muy gradual
+    }
+    mc.putImageData(id, 0, 0);
+    const tc = document.createElement('canvas'); tc.width = w; tc.height = h; const t = tc.getContext('2d'), pat = t.createPattern(SAND_IMG, 'repeat'), sc = TILE * kk / SAND_IMG.width;
+    t.setTransform(sc, 0, 0, sc, 0, 0); t.fillStyle = pat; t.fillRect(0, 0, w / sc, h / sc); t.setTransform(1, 0, 0, 1, 0, 0);
+    t.globalCompositeOperation = 'destination-in'; t.imageSmoothingEnabled = true; t.drawImage(mk, 0, 0, w, h);
+    x.drawImage(tc, 0, 0);
+  }
   function sandTex(R) {   // arena: zonas de distinto tono, manchas y marcas de orugas
-    const px = 1024, k = px / (2 * R);
+    const px = R > 300 ? 2048 : 1024, k = px / (2 * R), A = (R / 280) ** 2, ks = k / (1024 / 560);   // el mapa S es la referencia: misma densidad y tamaño de detalle en todos
     return canvasTex(px, px, (x, w, h) => {
       if (!sandBase[R]) {   // variaciones del barro: se pintan una vez por tamaño de mapa (no cambian al editar)
         const bc = document.createElement('canvas'); bc.width = w; bc.height = h; const b = bc.getContext('2d');
         b.fillStyle = '#c99652'; b.fillRect(0, 0, w, h);
-        for (let i = 0; i < 16; i++) {   // zonas grandes y suaves: unas más oscuras, otras más rojizas o más claras
-          const cx = rnd() * w, cy = rnd() * h, r = (0.15 + rnd() * 0.3) * w, c = ['168,118,62', '190,128,70', '216,170,104', '150,108,60'][i % 4];
+        for (let i = 0, nZ = Math.round(16 * A); i < nZ; i++) {   // zonas grandes y suaves: unas más oscuras, otras más rojizas o más claras
+          const cx = rnd() * w, cy = rnd() * h, r = (0.15 + rnd() * 0.3) * 1024 * ks, c = ['168,118,62', '190,128,70', '216,170,104', '150,108,60'][i % 4];
           const gr = b.createRadialGradient(cx, cy, 0, cx, cy, r); gr.addColorStop(0, `rgba(${c},0.32)`); gr.addColorStop(0.6, `rgba(${c},0.14)`); gr.addColorStop(1, `rgba(${c},0)`);
-          b.fillStyle = gr; b.fillRect(0, 0, w, h);
+          b.fillStyle = gr; b.fillRect(cx - r, cy - r, 2 * r, 2 * r);   // solo su caja: mucho más rápido en mapas grandes
         }
-        for (let i = 0; i < 500; i++) { b.globalAlpha = 0.22; b.fillStyle = rnd() < 0.5 ? '#d6a35c' : '#b98545'; b.beginPath(); b.arc(rnd() * w, rnd() * h, 6 + rnd() * 30, 0, 7); b.fill(); }
+        const soft = c => { const cv = document.createElement('canvas'); cv.width = cv.height = 64; const g = cv.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+          gr.addColorStop(0, `rgba(${c},1)`); gr.addColorStop(0.45, `rgba(${c},0.55)`); gr.addColorStop(1, `rgba(${c},0)`); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return cv; };
+        const blobs = [soft('214,163,92'), soft('185,133,69')];   // manchas orgánicas: varias motas suaves alargadas y giradas (nada de círculos)
+        for (let i = 0, nC = Math.round(500 * A); i < nC; i++) { const cx = rnd() * w, cy = rnd() * h, im = blobs[rnd() < 0.5 ? 0 : 1], rr = (8 + rnd() * 34) * ks; if (rnd() > calm(cx / k, cy / k, R)) continue;
+          let px = cx, py = cy, dir = rnd() * 7; const n = 3 + (rnd() * 4 | 0);
+          for (let q = 0; q < n; q++) { const r = rr * (0.45 + rnd() * 0.6); b.globalAlpha = 0.11 + rnd() * 0.08;
+            b.save(); b.translate(px, py); b.rotate(dir + (rnd() - 0.5)); b.scale(1.6 + rnd() * 1.2, 0.7 + rnd() * 0.5); b.drawImage(im, -r, -r, 2 * r, 2 * r); b.restore();
+            dir += (rnd() - 0.5) * 1.6; px += Math.cos(dir) * rr * 0.55; py += Math.sin(dir) * rr * 0.55; } }
+        b.globalAlpha = 1;   // nada en las zonas de descanso
         sandBase[R] = bc;
       }
       x.drawImage(sandBase[R], 0, 0);
+      if (SAND_IMG.complete && SAND_IMG.naturalWidth) blendSand(x, w, h, R);
+      grassOnSand(x, w, h, R);
       x.globalAlpha = 0.35; x.strokeStyle = '#9c7136'; x.lineWidth = 7 * k;   // huellas de orugas: arcos dobles con marcas
       // rastros de tanque: un "tanque fantasma" avanza girando poco a poco y esquiva obstáculos y borde (nunca pasa por debajo)
       const kk = (w / 2) / (R + 2), C = v => w / 2 + (v - R) * kk;             // sim -> píxel de la textura
       const free = (px, py) => inArena(px, py, 16) && !hitsWall(px, py, 15);
       const trail = () => {
         let px = 0, py = 0, tries = 0;
-        do { const a = rnd() * 7, d = Math.sqrt(rnd()) * (R - 30); px = R + Math.cos(a) * d; py = R + Math.sin(a) * d; } while (!free(px, py) && ++tries < 30);
+        do { const a = rnd() * 7, d = Math.sqrt(rnd()) * (R - 30); px = R + Math.cos(a) * d; py = R + Math.sin(a) * d; } while ((!free(px, py) || calm(px, py, R) < 0.45) && ++tries < 30);
         if (tries >= 30) return;
         let dir = rnd() * 7, turn = 0; const pts = [[px, py, dir]], steps = 25 + (rnd() * 70 | 0);
         for (let n = 0; n < steps; n++) {
@@ -963,13 +1131,13 @@ const Render = (() => {
           const look = d => free(px + Math.cos(dir + d) * 34, py + Math.sin(dir + d) * 34);
           if (!look(0)) { const l = look(-0.5), r = look(0.5); if (l || r) turn = (l && (!r || rnd() < 0.5) ? -1 : 1) * 0.12; else break; }
           dir += turn; const nx = px + Math.cos(dir) * 6, ny = py + Math.sin(dir) * 6;
-          if (!free(nx, ny)) break; px = nx; py = ny; pts.push([px, py, dir]);
+          if (!free(nx, ny) || calm(nx, ny, R) < 0.08) break; px = nx; py = ny; pts.push([px, py, dir]);   // la huella acaba al entrar en una zona de descanso
         }
         if (pts.length < 6) return;
-        x.globalAlpha = 0.14 + rnd() * 0.24; x.lineWidth = 7 * kk; x.setLineDash([5 * kk, 4 * kk]);
+        x.globalAlpha = 0.12 + rnd() * 0.2; x.lineWidth = 7 * kk; x.lineJoin = x.lineCap = 'round';   // huellas continuas (sin cuadraditos)
         for (const sd of [-1, 1]) { x.beginPath(); pts.forEach(([a, b, d], n) => { const ox = -Math.sin(d) * 9 * sd, oy = Math.cos(d) * 9 * sd; n ? x.lineTo(C(a + ox), C(b + oy)) : x.moveTo(C(a + ox), C(b + oy)); }); x.stroke(); }
       };
-      const nTrails = Math.round(14 + R / 20);
+      const nTrails = Math.round(14 * A);
       for (let i = 0; i < nTrails; i++) trail();
       x.setLineDash([]);
       x.globalAlpha = 1;
@@ -1021,15 +1189,26 @@ const Render = (() => {
   });
   let wallInst = [];   // índice de MAP.walls -> { im, j, k, hk }: para mover un obstáculo sin reconstruir el mapa
   const wM = new THREE.Matrix4(), wQ = new THREE.Quaternion(), wS = new THREE.Vector3(), wT = new THREE.Vector3(), wY = new THREE.Vector3(0, 1, 0);
-  function putWall(im, i, k, hk, [x, y, w, h]) {
+  const wE = new THREE.Euler(0, 0, 0, 'YXZ');
+  function putWall(im, i, k, hk, [x, y, w, h], sh) {   // sh: sacudida {dx, dz, rx, rz} al recibir un impacto
     const [px, pz] = P(x + w / 2, y + h / 2), H = CFG.wallH * hk;
-    im.setMatrixAt(i, wM.compose(wT.set(px, H / 2, pz), wQ.setFromAxisAngle(wY, k === 'barrel' ? hash01(Math.round(y), 3) * 6 : 0), wS.set(k === 'barrel' ? w * BARREL_R * 2 : w, H, k === 'barrel' ? h * BARREL_R * 2 : h)));
+    im.setMatrixAt(i, wM.compose(wT.set(px + (sh ? sh.dx : 0), H / 2, pz + (sh ? sh.dz : 0)), wQ.setFromEuler(wE.set(sh ? sh.rx : 0, k === 'barrel' ? hash01(Math.round(y), 3) * 6 : 0, sh ? sh.rz : 0)), (k === 'stone' ? wS.set(1, 1, 1) : wS.set(k === 'barrel' ? w * BARREL_R * 2 : w, H, k === 'barrel' ? h * BARREL_R * 2 : h))));
     im.instanceMatrix.needsUpdate = true;
+  }
+  const wallShakes = new Map();   // índice de muro -> { t0, nx, ny, amp }: sacudida como la de los tanques (PUM y se calma)
+  function shakeWall(i, nx, ny, amp = 1) { if (i >= 0 && wallInst[i]) wallShakes.set(i, { t0: performance.now(), nx, ny, amp }); }
+  function stepWallShakes(now) {
+    for (const [i, o] of wallShakes) { const wi = wallInst[i], w = MAP.walls[i]; if (!wi || !wi.im || !w) { wallShakes.delete(i); continue; }
+      const hit = Math.max(0, 1 - (now - o.t0) / 450), h = hit * hit * o.amp, q = (1 - hit) * 30, k = wi.k === 'stone' ? 0.6 : 1;   // piedra: más pesada
+      if (hit <= 0) { putWall(wi.im, wi.j, wi.k, wi.hk, w); wallShakes.delete(i); continue; }
+      const push = Math.sin(q * 1.3) * 2.2 * h * k, [ax, az] = [-o.nx, -o.ny];   // empuja en la dirección de la bala y vibra
+      putWall(wi.im, wi.j, wi.k, wi.hk, w, { dx: ax * push + Math.cos(q * 1.1) * 0.8 * h * k, dz: az * push + Math.sin(q * 0.9) * 0.8 * h * k,
+        rx: (az * Math.sin(q) * 0.1 + Math.sin(q * 0.8 + 1) * 0.03) * h * k, rz: (-ax * Math.sin(q) * 0.1 + Math.sin(q * 0.7) * 0.03) * h * k }); }
   }
   let stat = null, statKey = null, groundTex = null;
   function buildLevel() {   // al cambiar de mapa: todo; al editar la arena: solo suelo, obstáculos, piedrecitas y hierba de dentro
     if (statKey !== MAP.key) buildStatic();
-    if (level) { scene.remove(level); level.traverse(o => { if (o.isInstancedMesh && o.geometry !== barrelGeo && o.geometry !== pebbleGeo && o.geometry !== tuftGeo) o.geometry.dispose(); }); }
+    if (level) { scene.remove(level); level.traverse(o => { if (o.isInstancedMesh && o.geometry !== barrelGeo && o.geometry !== pebbleGeo && !GRASS_GEOS.includes(o.geometry)) o.geometry.dispose(); }); }
     if (groundTex) groundTex.dispose();
     level = new THREE.Group(); levelKey = MAP.id; scene.add(level);
     const ground = new THREE.Mesh(new THREE.CircleGeometry(CFG.R + 2, 96), new THREE.MeshLambertMaterial({ map: groundTex = sandTex(CFG.R) }));
@@ -1040,14 +1219,14 @@ const Render = (() => {
     if (stat) scene.remove(stat);
     stat = new THREE.Group(); statKey = MAP.key; scene.add(stat);
     // muro del borde: bloques de hormigón; algunos con rayas de peligro
-    const n = Math.round(2 * Math.PI * (CFG.R + 9) / 46), geo = chamferBox(0.06), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), T = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
+    const n = Math.round(2 * Math.PI * (CFG.R + 9) / 46), segL = 2 * Math.PI * (CFG.R + 9) / n - 1.5, geo = roundBox(segL, 22, 18, 1.7), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), T = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
     const hz = [], gr = []; for (let i = 0, run = 0, yellow = false, len = 3 + (rnd() * 3 | 0); i < n; i++) {   // tramos: 3-5 grises y 1-2 amarillos (2 el 60 %)
       (yellow ? hz : gr).push(i);
       if (++run >= len) { yellow = !yellow; run = 0; len = yellow ? (rnd() < 0.6 ? 2 : 1) : 3 + (rnd() * 3 | 0); }
     }
     for (const [list, m] of [[gr, new THREE.MeshLambertMaterial({ color: '#7b8086' })], [hz, new THREE.MeshLambertMaterial({ map: hazardTex })]]) {
       const im = new THREE.InstancedMesh(geo, m, list.length);
-      list.forEach((i, j) => { const a = (i + 0.5) / n * Math.PI * 2; im.setMatrixAt(j, M.compose(T.set(Math.cos(a) * (CFG.R + 9), 11, Math.sin(a) * (CFG.R + 9)), Q.setFromAxisAngle(Y, -a + Math.PI / 2), S.set(2 * Math.PI * (CFG.R + 9) / n - 1.5, 22, 18))); });
+      list.forEach((i, j) => { const a = (i + 0.5) / n * Math.PI * 2; im.setMatrixAt(j, M.compose(T.set(Math.cos(a) * (CFG.R + 9), 11, Math.sin(a) * (CFG.R + 9)), Q.setFromAxisAngle(Y, -a + Math.PI / 2), S.set(1, 1, 1))); });
       im.castShadow = im.receiveShadow = true; stat.add(im);
     }
     stat.add(decor(CFG.R));
@@ -1056,15 +1235,18 @@ const Render = (() => {
   }
   function buildWalls() {
     // obstáculos: los cuadrados son a veces cajas de madera o barriles (igual en todos los navegadores: depende de su sitio)
-    const groups = { stone: [], crate: [], barrel: [] }; wallInst = [];
-    MAP.walls.forEach((w, idx) => { const k = w[4] || 'stone'; groups[k].push(w); wallInst[idx] = { k, j: groups[k].length - 1 }; });
-    const looks = { stone: [chamferBox(0.05), new THREE.MeshLambertMaterial({ map: stoneTex }), 1],
-      crate: [new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ map: crateTex }), 1.15],
+    // las piedras van agrupadas por tamaño: cada tamaño tiene su propia caja redondeada (no se estira)
+    const groups = {}; wallInst = []; wallShakes.clear();
+    MAP.walls.forEach((w, idx) => { const k = w[4] || 'stone', key = k === 'stone' ? `stone|${w[2]}|${w[3]}` : k; (groups[key] = groups[key] || []).push(w); wallInst[idx] = { k, key, j: groups[key].length - 1 }; });
+    const stoneMat = new THREE.MeshLambertMaterial({ map: stoneTex }), crateGeo = new THREE.BoxGeometry(1, 1, 1);
+    const looks = { crate: [crateGeo, new THREE.MeshLambertMaterial({ map: crateTex }), 1.15],
       barrel: [barrelGeo, [new THREE.MeshLambertMaterial({ color: '#d24c40' }), new THREE.MeshLambertMaterial({ color: '#d9d9d4' })], 1.1] };
-    for (const k in groups) if (groups[k].length) {
-      const [geo, m, hk] = looks[k], im = new THREE.InstancedMesh(geo, m, groups[k].length);
-      groups[k].forEach((w, i) => putWall(im, i, k, hk, w));
-      im.castShadow = im.receiveShadow = true; level.add(im); wallInst.forEach(o => { if (o.k === k) Object.assign(o, { im, hk }); });
+    for (const key in groups) {
+      const k = key.split('|')[0], w0 = groups[key][0], H = CFG.wallH;
+      const [geo, m, hk] = k === 'stone' ? [roundBox(w0[2], H, w0[3], Math.min(1.7, Math.min(w0[2], w0[3], H) * 0.085)), stoneMat, 1] : looks[k];
+      const im = new THREE.InstancedMesh(geo, m, groups[key].length);
+      groups[key].forEach((w, i) => putWall(im, i, k, hk, w));
+      im.castShadow = im.receiveShadow = true; level.add(im); wallInst.forEach(o => { if (o.key === key) Object.assign(o, { im, hk }); });
     }
   }
 
@@ -1159,7 +1341,7 @@ const Render = (() => {
         if (Math.abs(dx) > Math.abs(dy)) { nx = Math.sign(dx); ny = 0; px = cx + nx * w[2] / 2; py = clamp(sy, w[1] + 8, w[1] + w[3] - 8); }
         else { nx = 0; ny = Math.sign(dy); py = cy + ny * w[3] / 2; px = clamp(sx, w[0] + 8, w[0] + w[2] - 8); } }
     }
-    return { px, py, nx, ny };
+    return { px, py, nx, ny, w: inArena(sx, sy, CFG.shot.r) ? MAP.walls.findIndex(w => circleRect(sx, sy, CFG.shot.r + 1, w)) : -1 };
   }
   function wallMarkAt(sx, sy) {   // sx, sy: donde chocó la bala (coordenadas del sim)
     const key = 'w' + Math.round(sx) + ',' + Math.round(sy); if (markKeys.has(key)) return; markKeys.add(key);
@@ -1257,7 +1439,11 @@ const Render = (() => {
   aimRing.rotation.x = -Math.PI / 2; aimRing.position.y = 1; scene.add(aimRing);
 
   // Proyectiles y efectos: se sincronizan por id; los que ya no existen se quitan
-  const shotGeo = new THREE.SphereGeometry(1, 12, 10), shotMat = mat('#222'), fxGeo = new THREE.SphereGeometry(1, 28, 20);
+  const shotGeo = new THREE.SphereGeometry(1, 16, 12), shotMat = new THREE.ShaderMaterial({   // bola de metal oscuro; el brillo mira siempre hacia el sol (no depende de la cámara)
+      uniforms: { uL: { value: sun.position.clone().normalize() }, uC: { value: new THREE.Color('#353a42') } },
+      vertexShader: 'varying vec3 vN; void main() { vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'uniform vec3 uL; uniform vec3 uC; varying vec3 vN; void main() { vec3 n = normalize(vN); float d = max(dot(n, uL), 0.0);' +
+        'vec3 c = uC * (0.6 + 0.25 * n.y + 0.6 * d); gl_FragColor = vec4(c, 1.0); }' }), fxGeo = new THREE.SphereGeometry(1, 28, 20);
   const meshes = { tank: new Map(), shot: new Map() }, fxPool = [];
   // Explosión: bola deformada por ruido 3D, borde roto que se va comiendo con la edad, y color de fuego (blanco-amarillo
   // en el centro, naranja, rojo oscuro y hollín en los bordes). Un material por bola del pool (como antes).
@@ -1397,6 +1583,11 @@ const Render = (() => {
       op: (heavy ? 0.75 : 0.45) * (own ? 0.45 : 1), vx: (Math.random() - 0.5) * 8, vy: 14 + Math.random() * 8, vz: (Math.random() - 0.5) * 8, c: heavy ? '#2f2f2f' : '#9a9a9a' };
     smoke.push(p); return p;
   }
+  function trailPuff(x, y, z) {   // estela de la bala: cubitos grises claros, pequeños y cortos (complementa, no distrae)
+    const p = puff(x, z, false, false, y); if (!p) return;
+    Object.assign(p, { x: x + (Math.random() - 0.5) * 1.5, z: z + (Math.random() - 0.5) * 1.5, vx: (Math.random() - 0.5) * 5, vy: 2 + Math.random() * 3, vz: (Math.random() - 0.5) * 5, drag: 2,
+      size: 5 + Math.random() * 2.2, life: 0.18 + Math.random() * 0.22, trail: true, c: Math.random() < 0.5 ? '#e2e2e2' : '#c4c4c4' });   // nace gorda junto a la bola y adelgaza: cola larga
+  }
   // Explosión en cubitos: nacen a ras de suelo (o a la altura del choque) y se abren hacia todos lados.
   // Primero fuego (naranja/amarillo, corto), luego humo (gris/negro, más largo). r: tamaño de la explosión
   function cubeBurst(x, z, y, r, nFire, nSmoke) {
@@ -1440,7 +1631,7 @@ const Render = (() => {
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
       sPos[n * 3] = p.x; sPos[n * 3 + 1] = p.y; sPos[n * 3 + 2] = p.z;
       tmpC.set(p.c); sCol[n * 3] = tmpC.r; sCol[n * 3 + 1] = tmpC.g; sCol[n * 3 + 2] = tmpC.b;
-      const sz = p.size * 0.6 * (p.pop ? 1 + 0.5 * k : 0.6 + 0.9 * k) * (k < 0.55 ? 1 : 1 - (k - 0.55) / 0.45);   // crece y luego se encoge hasta 0
+      const sz = p.trail ? p.size * 0.6 * (1 - k) ** 1.6 : p.size * 0.6 * (p.pop ? 1 + 0.5 * k : 0.6 + 0.9 * k) * (k < 0.55 ? 1 : 1 - (k - 0.55) / 0.45);   // crece y luego se encoge hasta 0
       putCube(smokeCubes, n, p, Math.max(0.01, sz), cC.set(p.c));
       smoke[n++] = p;
     }
@@ -1570,21 +1761,37 @@ const Render = (() => {
   const wallUnder = ([x, y]) => MAP.walls.findIndex(w => x > w[0] - 6 && x < w[0] + w[2] + 6 && y > w[1] - 6 && y < w[1] + w[3] + 6);
   const tankUnder = ([x, y]) => (MAP.spots || []).findIndex(p => Math.hypot(p.x - x, p.y - y) < CFG.tank.r + 8);
   const cv = renderer.domElement, rd = v => Math.round(v * 10) / 10;
+  const PAINT_SZ = 26, paintGeo = new THREE.BoxGeometry(PAINT_SZ, 1, PAINT_SZ), paintMat = new THREE.MeshLambertMaterial({ color: '#9b7650', transparent: true, opacity: 0.85 });
+  function placePaint(i, j) {   // casilla (i, j) de la fila que estás dibujando: pegadas unas a otras, sin huecos (vista previa hasta soltar)
+    const pt = edit.paint, key = i + ',' + j; if (pt.done.has(key)) return; pt.done.add(key);
+    const x = pt.o[0] + i * PAINT_SZ, y = pt.o[1] + j * PAINT_SZ, c = [rd(x), rd(y), PAINT_SZ, PAINT_SZ, Math.random() < 0.6 ? 'stone' : 'crate'], p = [x + PAINT_SZ / 2, y + PAINT_SZ / 2];   // sin barriles: dejarían huecos
+    if (!wallOk(c, -1, MAP.walls, MAP.spots) || !wallOk(c, -1, pt.list, [], 0)) return;
+    pt.list.push(c); const m = new THREE.Mesh(paintGeo, paintMat), [mx, mz] = P(p[0], p[1]); m.scale.y = CFG.wallH; m.position.set(mx, CFG.wallH / 2, mz); scene.add(m); (pt.meshes = pt.meshes || []).push(m);
+  }
+  function eraseAt(p) {   // borrar arrastrando: lo que tocas desaparece ya y se guarda al soltar
+    MAP.walls.forEach((w, i) => { if (edit.erase.has(i) || !(p[0] > w[0] - 6 && p[0] < w[0] + w[2] + 6 && p[1] > w[1] - 6 && p[1] < w[1] + w[3] + 6)) return;
+      edit.erase.add(i); const o = wallInst[i]; if (o && o.im) { o.im.setMatrixAt(o.j, wM.makeScale(0, 0, 0)); o.im.instanceMatrix.needsUpdate = true; } });
+  }
   cv.addEventListener('pointerdown', e => {
     if (!edit.on || fingers.size > 1) return; const p = simAt(e); if (!p) return;
     const ti = !edit.commit || edit.del ? -1 : tankUnder(p), wi = edit.commit && ti < 0 ? wallUnder(p) : -1;
     e.preventDefault();
-    if (ti < 0 && wi < 0 && edit.add) {   // modo crear: obstáculo nuevo donde tocas (si cabe)
-      const sz = 26, kind = WALL_KINDS[Math.random() * 3 | 0], c = [rd(p[0] - sz / 2), rd(p[1] - sz / 2), sz, sz, kind];
-      if (wallOk(c, -1, MAP.walls, MAP.spots)) edit.commit({ walls: [...MAP.walls.map(w => w.slice(0, 5)), c] }); return; }
+    if (ti < 0 && wi < 0 && edit.add) {   // modo crear: toca = un obstáculo; arrastra = una fila de obstáculos por donde pasas (se guardan al soltar)
+      edit.paint = { list: [], o: [p[0] - PAINT_SZ / 2, p[1] - PAINT_SZ / 2], ci: 0, cj: 0, done: new Set() }; placePaint(0, 0); cv.setPointerCapture(e.pointerId); return; }
+    if (edit.del && edit.commit) { edit.erase = new Set(); eraseAt(p); cv.setPointerCapture(e.pointerId); cv.style.cursor = 'crosshair'; return; }   // modo borrar: arrastra y borra todo lo que tocas
     if (ti < 0 && wi < 0) { edit.pan = p; cv.setPointerCapture(e.pointerId); cv.style.cursor = 'move'; return; }   // en vacío: arrastrar = mover la cámara (todos, también invitados)
-    if (edit.del) { if (wi >= 0) edit.commit({ walls: MAP.walls.filter((w, i) => i !== wi).map(w => w.slice(0, 5)) }); return; }   // modo borrar (los tanques no se borran)
     const o = ti >= 0 ? MAP.spots[ti] : { x: MAP.walls[wi][0], y: MAP.walls[wi][1] };
     edit.drag = { tank: ti >= 0, i: ti >= 0 ? ti : wi, dx: p[0] - o.x, dy: p[1] - o.y, x: o.x, y: o.y };
     cv.setPointerCapture(e.pointerId); cv.style.cursor = 'grabbing';
   });
   cv.addEventListener('pointermove', e => {
     if (!edit.on) return; const p = simAt(e); if (!p) return; const d = edit.drag;
+    if (edit.paint) { const pt = edit.paint, ti = Math.floor((p[0] - pt.o[0]) / PAINT_SZ), tj = Math.floor((p[1] - pt.o[1]) / PAINT_SZ);   // casilla bajo el dedo
+      while (pt.ci !== ti || pt.cj !== tj) {   // camino de casillas que comparten lado (en diagonal hace escalera: nunca quedan esquinas sueltas)
+        if (Math.abs(ti - pt.ci) >= Math.abs(tj - pt.cj)) pt.ci += Math.sign(ti - pt.ci); else pt.cj += Math.sign(tj - pt.cj);
+        placePaint(pt.ci, pt.cj); }
+      return; }
+    if (edit.erase) { eraseAt(p); return; }
     if (edit.pan) {   // el punto del suelo agarrado se queda bajo el dedo
       let px = edit.px + edit.pan[0] - p[0], pz = edit.pz + edit.pan[1] - p[1]; const l = Math.hypot(px, pz), M = CFG.R;
       if (l > M) { px *= M / l; pz *= M / l; } edit.px = px; edit.pz = pz; placeEditCam(); return; }
@@ -1598,7 +1805,12 @@ const Render = (() => {
       if (!wallOk(c, d.i, MAP.walls, MAP.spots)) return; d.x = x; d.y = y; const o = wallInst[d.i]; if (o && o.im) putWall(o.im, o.j, o.k, o.hk, c);   // sitio no válido: se queda en el último bueno
     }
   });
-  const drop = () => { if (edit.pan) { edit.pan = null; cv.style.cursor = ''; } const d = edit.drag; if (!d) return; edit.drag = null; cv.style.cursor = 'grab';
+  const drop = () => { if (edit.pan) { edit.pan = null; cv.style.cursor = ''; }
+    if (edit.paint) { const pt = edit.paint; edit.paint = null; (pt.meshes || []).forEach(m => scene.remove(m));
+      if (pt.list.length && edit.commit) edit.commit({ walls: [...MAP.walls.map(w => w.slice(0, 5)), ...pt.list] }); return; }
+    if (edit.erase) { const er = edit.erase; edit.erase = null; cv.style.cursor = '';
+      if (er.size && edit.commit) edit.commit({ walls: MAP.walls.filter((w, i) => !er.has(i)).map(w => w.slice(0, 5)) }); return; }
+    const d = edit.drag; if (!d) return; edit.drag = null; cv.style.cursor = 'grab';
     if (d.tank) { const sp = MAP.spots[d.i]; if (Math.abs(d.x - sp.x) + Math.abs(d.y - sp.y) < 0.5) return; edit.commit({ spawns: MAP.spots.map((q, i) => i === d.i ? [d.x, d.y] : [rd(q.x), rd(q.y)]) }, { what: 'tank', i: d.i, x: d.x, y: d.y }); }
     else { const w = MAP.walls[d.i]; if (Math.abs(d.x - w[0]) + Math.abs(d.y - w[1]) < 0.5) return; edit.commit({ walls: MAP.walls.map((q, i) => i === d.i ? [d.x, d.y, q[2], q[3], q[4]] : q.slice(0, 5)) }, { what: 'wall', i: d.i, x: d.x, y: d.y }); } };
   cv.addEventListener('pointerup', drop); cv.addEventListener('pointercancel', drop);
@@ -1608,14 +1820,16 @@ const Render = (() => {
   const fingers = new Map(); let pinch = 0;
   const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
   cv.addEventListener('pointerdown', e => { if (!edit.on || e.pointerType !== 'touch') return; fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (fingers.size === 2) { pinch = spread(); edit.pan = null; const d = edit.drag; if (d) { edit.drag = null; if (!d.tank) { const w = MAP.walls[d.i], o = wallInst[d.i]; if (o && o.im) putWall(o.im, o.j, o.k, o.hk, w); } else { const t = lastS && lastS.tanks[d.i], sp = MAP.spots[d.i]; if (t && sp) { t.x = sp.x; t.y = sp.y; } } } } }, true);   // 2º dedo: suelta lo que arrastraba (vuelve a su sitio)
+    if (fingers.size === 2) { if (edit.paint) { (edit.paint.meshes || []).forEach(m => scene.remove(m)); edit.paint = null; }   // 2º dedo: cancela fila o borrado a medias
+      if (edit.erase) { for (const i of edit.erase) { const o = wallInst[i]; if (o && o.im && MAP.walls[i]) putWall(o.im, o.j, o.k, o.hk, MAP.walls[i]); } edit.erase = null; }
+      pinch = spread(); edit.pan = null; const d = edit.drag; if (d) { edit.drag = null; if (!d.tank) { const w = MAP.walls[d.i], o = wallInst[d.i]; if (o && o.im) putWall(o.im, o.j, o.k, o.hk, w); } else { const t = lastS && lastS.tanks[d.i], sp = MAP.spots[d.i]; if (t && sp) { t.x = sp.x; t.y = sp.y; } } } } }, true);   // 2º dedo: suelta lo que arrastraba (vuelve a su sitio)
   cv.addEventListener('pointermove', e => { if (!fingers.has(e.pointerId)) return; fingers.get(e.pointerId).x = e.clientX; fingers.get(e.pointerId).y = e.clientY;
     if (fingers.size === 2 && pinch) { const d = spread(); if (d > 0) { zoomBy(pinch / d); pinch = d; } e.stopImmediatePropagation(); } }, true);
   const lift = e => { fingers.delete(e.pointerId); if (fingers.size < 2) pinch = 0; };
   cv.addEventListener('pointerup', lift, true); cv.addEventListener('pointercancel', lift, true);
   let lastS = null;
   draw.cam = op => { if (op === 'in') edit.zoom = Math.max(0.45, edit.zoom / 1.2); else if (op === 'out') edit.zoom = Math.min(1.8, edit.zoom * 1.2); else edit.a += op === 'left' ? -0.35 : 0.35; };
-  draw.edit = (on, commit, del, add) => { edit.add = !!add && !del; if (on && !edit.on) { edit.a = lastOrbit; edit.zoom = 1; edit.px = edit.pz = 0; } edit.on = on; edit.commit = commit; edit.del = !!del; cv.style.touchAction = on ? 'none' : ''; if (!on) { edit.drag = edit.pan = null; cv.style.cursor = ''; camera.up.set(0, 1, 0); } };
+  draw.edit = (on, commit, del, add) => { edit.add = !!add && !del; if (on && !edit.on) { edit.a = lastOrbit; edit.zoom = 1; edit.px = edit.pz = 0; } edit.on = on; edit.commit = commit; edit.del = !!del; cv.style.touchAction = on ? 'none' : ''; if (!on) { edit.drag = edit.pan = null; if (edit.paint) (edit.paint.meshes || []).forEach(m => scene.remove(m)); edit.paint = edit.erase = null; cv.style.cursor = ''; camera.up.set(0, 1, 0); } };
   let lastOrbit = 0;
   function orbitCamera(s) {   // en el menú la cámara gira despacio sobre la arena
     const a = edit.on ? edit.a : (lastOrbit = s.t * 0.15), z = edit.on ? edit.zoom : 1, R = CFG.W * 0.85 * z;
@@ -1635,13 +1849,13 @@ const Render = (() => {
   document.addEventListener('fullscreenchange', () => { requestAnimationFrame(resize); setTimeout(resize, 150); setTimeout(resize, 500); });   // al entrar/salir de pantalla completa
 
   draw.colors = COLORS;
-  draw.preview = canvas => {   // tanque girando en 3/4 para el perfil multiplayer
-    const r2 = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true }); r2.setPixelRatio(Math.min(2, devicePixelRatio));
+  draw.preview = (canvas, o = {}) => {   // tanque girando en 3/4 para el perfil multiplayer (o: { angle, dist, bg } para sacar una imagen fija)
+    const r2 = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: !o.bg }); r2.setPixelRatio(Math.min(2, devicePixelRatio)); if (o.bg) r2.setClearColor(o.bg);
     const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(30, canvas.width / canvas.height, 1, 500);
     sc.add(new THREE.HemisphereLight('#ffffff', '#556', 0.8)); const l = new THREE.DirectionalLight('#fff', 0.7); l.position.set(-60, 120, 80); sc.add(l);
     const t = tankModel(COLORS.p1); sc.add(t.g); t.turret.rotation.y = 0.35; t.pivot.rotation.z = 0.12;
-    cam.position.set(70, 55, 80); cam.lookAt(0, 12, 0);
-    (function spin(now) { if (canvas.offsetParent) { t.g.rotation.y += 0.008; t.animate(now || 0); r2.render(sc, cam); } requestAnimationFrame(spin); })();
+    cam.position.set(70, 55, 80).multiplyScalar(o.dist || 1); cam.lookAt(0, 12, 0); if (o.angle != null) t.g.rotation.y = o.angle;
+    (function spin(now) { if (canvas.offsetParent) { if (o.angle == null) t.g.rotation.y += 0.008; t.animate(now || 0); r2.render(sc, cam); } requestAnimationFrame(spin); })();
     return { setColor: c => t.paint(c) };
   };
   return draw;
@@ -1649,7 +1863,7 @@ const Render = (() => {
     lastS = s; if (edit.on && s.phase !== 'menu') draw.edit(false); if (!edit.on) camera.up.set(0, 1, 0);
     if (levelKey !== MAP.id) buildLevel();
     const now = performance.now(), dt = Math.min(0.1, (now - (lastDraw || now)) / 1000); lastDraw = now; cloudU.t.value = now / 1000;
-    stepSmoke(dt); stepDust(dt); stepDebris(dt); adaptQuality(dt);
+    stepSmoke(dt); stepDust(dt); stepDebris(dt); stepWallShakes(now); adaptQuality(dt);
     sync(meshes.tank, s.tanks, makeTank, (m, t) => {
       if (m.color !== tankColor(t)) m.paint(m.color = tankColor(t));
       m.bar.visible = !t.dead;
@@ -1690,21 +1904,26 @@ const Render = (() => {
       const mine = t.id === localId; m.bar.scale.setScalar(0.45); m.bar.position.y = 38;   // todas del mismo tamaño
     });
     sync(meshes.shot, s.shots, p => { const m = new THREE.Mesh(shotGeo, shotMat); m.castShadow = true; m.scale.setScalar(CFG.shot.r); scene.add(m); return m; },
-      (m, p) => { const [x, z] = P(p.x, p.y); m.position.set(x, p.kind === 'shot' ? 20 : 20 + p.z, z); });
+      (m, p) => { const [x, z] = P(p.x, p.y), y = p.kind === 'shot' ? 20 : 20 + p.z; m.position.set(x, y, z);
+        if (s.phase !== 'menu') { const q = m.lastP || [x, y, z], dd = Math.hypot(x - q[0], y - q[1], z - q[2]), n = Math.min(16, Math.floor(dd / 2));   // estela: un cubito cada ~4 unidades del camino
+          for (let i = 1; i <= n; i++) { const f = i / n; trailPuff(q[0] + (x - q[0]) * f, q[1] + (y - q[1]) * f, q[2] + (z - q[2]) * f); }
+          if (n || !m.lastP) m.lastP = [x, y, z]; } });
     fxPool.forEach(m => (m.visible = false)); clearMarks(s);
     s.fx.forEach((f, i) => {
       const m = fxPool[i] || (fxPool[i] = scene.add(new THREE.Mesh(fxGeo, fireMat())).children.at(-1));   // sin escribir profundidad: nunca tapa el humo
       const k = f.age / f.life, [x, z] = P(f.x, f.y), u = m.material.uniforms, c = FIRE[f.kind] || FIRE.boom;
       { const key = f.kind + Math.round(f.x / 4) + ',' + Math.round(f.y / 4), nowS = performance.now();   // explosiones de bala y choques: en cubitos
         if (!burstSeen.has(key) && f.age < 0.3 && f.kind === 'spark') { const wn = wallNormal(f.x, f.y);
-          if (wn) { const [wx, wz] = P(wn.px, wn.py); surfaceBurst(wx, wz, 20, wn.nx, wn.ny, 30); } }
+          if (wn) { const [wx, wz] = P(wn.px, wn.py); surfaceBurst(wx, wz, 20, wn.nx, wn.ny, 30); shakeWall(wn.w, wn.nx, wn.ny); } }
         else if (!burstSeen.has(key) && f.age < 0.3 && f.kind === 'hit') {
           let best = null, bd = 1e9; for (const t of s.tanks) { const d = dist2(f.x, f.y, t.x, t.y); if (d < bd) { bd = d; best = t; } }
           const a = best ? Math.atan2(f.y - best.y, f.x - best.x) : 0, nx = Math.cos(a), ny = Math.sin(a), [hx, hz] = best ? P(best.x + nx * CFG.tank.r, best.y + ny * CFG.tank.r) : [x, z];
           surfaceBurst(hx, hz, 20, nx, ny, 32); }
         else if (!burstSeen.has(key) && f.age < 0.3 && f.kind === 'boom' && f.r === 26) surfaceBurst(x, z, 20 + (f.z || 0), 0, 0, 30);   // choque de balas en el aire: estallido en todas direcciones a su altura
         else if (!burstSeen.has(key) && f.age < 0.3 && f.r < 50) { const big = f.kind === 'boom', n = Math.round(f.r / (big ? 2.2 : 3.5));
-          cubeBurst(x, z, f.z ? 20 + f.z : 1.5, f.r * (big ? 1.2 : 1), Math.ceil(n * 0.4), Math.ceil(n * 0.6)); }
+          cubeBurst(x, z, f.z ? 20 + f.z : 1.5, f.r * (big ? 1.2 : 1), Math.ceil(n * 0.4), Math.ceil(n * 0.6));
+          if (big && !f.z) MAP.walls.forEach((w, i) => { const cx = w[0] + w[2] / 2, cy = w[1] + w[3] / 2, d = Math.hypot(cx - f.x, cy - f.y);   // parábola junto a un obstáculo: también lo sacude
+            if (circleRect(f.x, f.y, f.r, w)) shakeWall(i, (f.x - cx) / (d || 1), (f.y - cy) / (d || 1), 0.8); }); }
         burstSeen.set(key, nowS); if (burstSeen.size > 60) for (const [kk, t0] of burstSeen) if (nowS - t0 > 1500) burstSeen.delete(kk); }
       m.visible = FIRE_BALL; m.position.set(x, 20 + (f.z || 0), z); m.scale.setScalar(f.r * (0.45 + 0.75 * Math.sqrt(k)));   // f.z: altura (choques en el aire)
       u.uK.value = k; u.uSeed.value = (Math.abs(f.x * 7.31 + f.y * 3.17) % 50); u.uHot.value.set(c[0]); u.uMid.value.set(c[1]);
@@ -2114,7 +2333,7 @@ const Sound = (() => {
   let pref = {}; try { pref = JSON.parse(localStorage.getItem('tanques.audio')) || {}; } catch {}
   let music = pref.music !== false, sfx = pref.sfx !== false, duck = 1;
   let vol = { music: pref.v2 ? pref.vm ?? 0.3 : 0.3, sfx: pref.vs ?? 1 };   // música al 30 % por defecto (v2: se reinicia una vez)   // volumen 0..1 de cada uno (además del silencio)
-  let ctx = null, musicGain, sfxGain, noiseBuf, engine = null, sprite = null;
+  let ctx = null, musicGain, battleGain, sfxGain, noiseBuf, engine = null, sprite = null;
   const MUSIC_VOL = 0.75;
   function unlock() {   // el navegador solo deja sonar tras un toque o una tecla
     if (ctx) { if (ctx.state === 'suspended' && !document.hidden) ctx.resume(); return; }
@@ -2122,6 +2341,7 @@ const Sound = (() => {
     ctx = new AC();
     const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -10; comp.connect(ctx.destination);
     musicGain = ctx.createGain(); musicGain.gain.value = 0; musicGain.connect(ctx.destination);
+    battleGain = ctx.createGain(); battleGain.gain.value = 0; battleGain.connect(ctx.destination);
     sfxGain = ctx.createGain(); sfxGain.gain.value = sfx ? vol.sfx : 0; sfxGain.connect(comp);
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -2130,11 +2350,16 @@ const Sound = (() => {
     load(assetUrls('musica.mp3')).then(buf => {
       const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(musicGain); src.start(); setMusic(1.5);
     }).catch(() => {});
+    load(assetUrls('batalla.mp3')).then(buf => {   // música de batalla (si está): suena siempre en bucle, pero solo se oye durante la pelea
+      const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(battleGain); src.start(); setMusic(0.4);
+    }).catch(() => {});
     load(assetUrls('sfx.wav')).then(buf => { sprite = buf; }).catch(() => {});
   }
   for (const ev of ['pointerdown', 'keydown', 'touchend']) addEventListener(ev, unlock, { capture: true, passive: true });
   document.addEventListener('visibilitychange', () => { if (ctx) document.hidden ? ctx.suspend() : ctx.resume(); });   // en segundo plano, silencio
-  const setMusic = (tc = 0.4) => ctx && musicGain.gain.setTargetAtTime(music ? MUSIC_VOL * vol.music * duck : 0, ctx.currentTime, tc);
+  const BATTLE_VOL = 0.85;   // un poco más baja que la del menú (Ella la quiso más alta: 0.6 -> 0.85)
+  const setMusic = (tc = 0.4) => { if (!ctx) return; musicGain.gain.setTargetAtTime(music ? MUSIC_VOL * vol.music * duck : 0, ctx.currentTime, tc);
+    battleGain.gain.setTargetAtTime(music ? MUSIC_VOL * BATTLE_VOL * vol.music * (1 - duck) : 0, ctx.currentTime, duck ? 0.5 : 1.2); };
   const setSfx = () => ctx && sfxGain.gain.setTargetAtTime(sfx ? vol.sfx : 0, ctx.currentTime, 0.03);
   // ---- piezas básicas: ruido filtrado y tonos con envolvente ----
   function noise(out, t, dur, { type = 'lowpass', f = 1000, f2, q = 1, gain = 1, attack = 0.002 }) {

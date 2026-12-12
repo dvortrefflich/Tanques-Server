@@ -13,7 +13,7 @@ const STEP = 1 / 60;
 
 const server = http.createServer((req, res) => {
   if (req.url === '/health') return res.end('ok');
-  const asset = { '/musica.mp3': 'audio/mpeg', '/sfx.wav': 'audio/wav' }[req.url.split('?')[0]];
+  const asset = { '/musica.mp3': 'audio/mpeg', '/batalla.mp3': 'audio/mpeg', '/sfx.wav': 'audio/wav' }[req.url.split('?')[0]];
   if (asset) {   // música y efectos del juego (archivos junto a server.js)
     const f = path.join(__dirname, req.url.split('?')[0].slice(1));
     if (!fs.existsSync(f)) { res.writeHead(404); return res.end(); }
