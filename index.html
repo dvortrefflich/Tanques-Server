@@ -770,11 +770,15 @@ const Render = (() => {
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
   // resolución: en el móvil como mucho 1,5x; si los fotogramas van lentos, baja sola un poco (y nunca de 1x)
   const MAX_PR = Math.min(matchMedia('(pointer: coarse)').matches ? 1.5 : 2, devicePixelRatio);
-  let pixelRatio = MAX_PR, slow = 0;
+  let pixelRatio = MAX_PR, slow = 0, fastT = 0, ups = 0, warm = 0;
   renderer.setPixelRatio(pixelRatio);
-  function adaptQuality(dt) {
-    slow = slow * 0.97 + (dt > 1 / 45 ? 1 : 0) * 0.03;                        // fracción reciente de fotogramas lentos
-    if (slow > 0.5 && pixelRatio > 1) { pixelRatio = Math.max(1, pixelRatio - 0.25); renderer.setPixelRatio(pixelRatio); resize(); slow = 0; }
+  function adaptQuality(dt) {   // baja la resolución solo si va lento de forma sostenida, y la recupera si después va sobrado
+    if (dt > 0.25) { warm = 0; return; }                                       // tirón suelto (carga, cambio de app): no cuenta
+    if ((warm += dt) < 3) return;                                              // los primeros segundos compilan shaders: no cuentan
+    slow = slow * 0.99 + (dt > 1 / 45 ? 1 : 0) * 0.01;                        // fracción de fotogramas lentos (~2 s)
+    fastT = dt < 1 / 55 ? fastT + dt : 0;
+    if (slow > 0.6 && pixelRatio > 1) { pixelRatio = Math.max(1, pixelRatio - 0.25); renderer.setPixelRatio(pixelRatio); resize(); slow = 0; warm = 1; }
+    else if (fastT > 6 && pixelRatio < MAX_PR && ups < 3) { pixelRatio = Math.min(MAX_PR, pixelRatio + 0.25); renderer.setPixelRatio(pixelRatio); resize(); fastT = 0; ups++; warm = 1; }
   }
   view.prepend(renderer.domElement);
   const scene = new THREE.Scene();
@@ -913,7 +917,7 @@ const Render = (() => {
   function decor(R) {   // decorado que depende del tamaño del mapa: colinas con pinos, rocas, hierba y el faro
     const g = new THREE.Group(), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), T = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
     const inst = (geo, material, list, shadow) => { const m = new THREE.InstancedMesh(geo, material, list.length);
-      list.forEach(([x, y, z, sx, sy, sz, rot], i) => m.setMatrixAt(i, M.compose(T.set(x, y, z), Q.setFromAxisAngle(Y, rot || 0), S.set(sx, sy, sz)))); m.castShadow = !!shadow; m.receiveShadow = true; g.add(m); return m; };
+      list.forEach(([x, y, z, sx, sy, sz, rot], i) => m.setMatrixAt(i, M.compose(T.set(x, y, z), Q.setFromAxisAngle(Y, rot || 0), S.set(sx, sy, sz)))); m.castShadow = !!shadow; m.receiveShadow = false; g.add(m); return m; };
     const ring = (a, d) => [Math.cos(a) * d, Math.sin(a) * d];
     // terreno de fuera: plano junto a la arena y cada vez más ondulado con la distancia (colinas orgánicas, sin esferas)
     const sm = t => t * t * (3 - 2 * t);
@@ -930,7 +934,7 @@ const Render = (() => {
       for (let k = 0; k < rings.length - 1; k++) for (let a = 0; a < AS; a++) { const p0 = k * (AS + 1) + a, p1 = p0 + 1, q0 = p0 + AS + 1, q1 = q0 + 1; idx.push(p0, p1, q0, p1, q1, q0); }
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals();
-      const land = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: grassTex, vertexColors: true })); land.receiveShadow = true; g.add(land); }
+      const land = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: grassTex, vertexColors: true })); land.receiveShadow = false; g.add(land); }   // fuera de la arena no llega el mapa de sombras: no se muestrea (rendimiento)
     // cordilleras lejanas: una franja continua con picos de ruido (nada de conos sueltos), caras planas y nieve en lo alto
     for (const [dist, dep, h0, h1, seed, base] of [[4150, 700, 380, 1050, 31, '#7d9cc9'], [4900, 800, 520, 1400, 57, '#9fb7da']]) {
       const AS = 220, prof = [[-0.5, 0], [-0.22, 0.5], [0, 1], [0.28, 0.72], [0.6, 0.25]], pos = [], idx = [];
@@ -966,7 +970,7 @@ const Render = (() => {
         if (Math.hypot(X, Z) < R + 150 || [0, 1, 2, 3].some(q => Math.hypot(X - Math.cos(q * Math.PI / 2) * (R + 1300), Z - Math.sin(q * Math.PI / 2) * (R + 1300)) < 130)) continue;   // nunca junto a un faro
         const s = 0.75 + rnd() * 0.7, h = 150 * s, wd = h * (0.8 + rnd() * 0.25); (rnd() < 0.55 ? T4 : T3).push([X, H(X, Z) - 2, Z, wd, h, wd, rnd() * 7]);
         for (let q = 0; q < 2; q++) { const ga = rnd() * 7, gd = 6 + rnd() * 14; grassPatch(L, X + Math.cos(ga) * gd, Z + Math.sin(ga) * gd, 1.5 + rnd() * 0.9, rnd, false, H(X, Z)); } } }   // hierba al pie
-    inst(pineGeo(3, 5), treeMat, T3, true); inst(pineGeo(4, 9), treeMat, T4, true);
+    inst(pineGeo(3, 5), treeMat, T3); inst(pineGeo(4, 9), treeMat, T4);   // fuera del cuadro de sombras: no echan sombra
     // rocas grises fuera de la arena y piedrecitas dentro
     const rocks = []; for (let i = 0; i < 40; i++) { const [x, z] = ring(rnd() * 7, R + 40 + rnd() * 500), s = 10 + rnd() * 26; rocks.push([x, s * 0.25 + H(x, z), z, s * 1.3, s * 0.8, s, rnd() * 3]); }
     inst(bevelDodeca(0.12, 3), worldUV(new THREE.MeshLambertMaterial({ color: '#8a8e96', emissive: '#303236', map: getWallStoneTex() }), 70, 2.2), rocks);   // emissive: la cara en sombra nunca queda muy oscura
@@ -1269,7 +1273,7 @@ const Render = (() => {
         for (const o of [-sp / 2 - bw / 2, sp / 2 + bw / 2]) bands.push([cx + o - bw / 2, cx + o + bw / 2]);
         for (const [b0, b1] of bands) xs.push(b0, b1); }
       xs.sort((a, b) => a - b); const xs2 = xs.filter((v, q) => v > -inner && v < inner && (q === 0 || v - xs[q - 1] > 0.3));
-      let g = roundBox(L, H, D, rr, 3, xs2).toNonIndexed(); const P2 = g.attributes.position, N2 = g.attributes.normal;
+      let g = roundBox(L, H, D, rr, 2, xs2).toNonIndexed(); const P2 = g.attributes.position, N2 = g.attributes.normal;
       const am = a0 + (L / 2) / RB; a0 += (L + GAP) / RB;
       const w = x => Math.max(0, Math.min(1, (L / 2 - rr - 2 - Math.abs(x)) / 4));            // las franjas se inclinan; los extremos del bloque no
       for (let t = 0; t < P2.count; t += 3) {
