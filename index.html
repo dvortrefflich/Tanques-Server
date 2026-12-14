@@ -26,6 +26,13 @@
   #board td.n,#board th.n{text-align:right;font-variant-numeric:tabular-nums;padding-left:6px}
   #board tr.me{background:#2f7de155}#board tr.out{opacity:.45}#board small{opacity:.7}
   #pcFs{position:absolute;top:10px;right:62px;z-index:6;width:42px;height:42px;border-radius:12px;border:0;background:#0b1a2a99;color:#fff;font-size:22px;cursor:pointer}
+  #profBtn{position:absolute;top:50px;left:12px;z-index:40;width:36px;height:36px;border-radius:10px;border:0;background:#0b1a2a99;color:#fff;font-size:18px;cursor:pointer}
+  #profBtn.on{background:#2f7de1}
+  #prof{position:absolute;top:50px;left:56px;z-index:40;background:#0b1a2ad9;color:#e8f0f8;font:12px/1.35 ui-monospace,Menlo,Consolas,monospace;padding:8px 10px;border-radius:10px;white-space:pre;max-height:calc(100% - 60px);overflow:hidden;pointer-events:none}
+  body.touch #prof{font-size:9.5px;line-height:1.3;padding:6px 8px}body.touch #profCull{padding:4px;font-size:11px}
+  #prof b{color:#ffd35a;font-weight:600}
+  #profCull{pointer-events:auto;display:block;width:100%;margin:0 0 6px;padding:6px;border:0;border-radius:8px;font:600 12px system-ui,sans-serif;color:#fff;background:#2e9d4f;cursor:pointer}
+  #profCull.off{background:#c0392b}
   body.ingame #pcFs{right:96px}body.touch #pcFs{display:none}body.demo #pcFs{right:12px}
   :fullscreen #view{width:100vw;height:100vh;margin:0;border-radius:0}:fullscreen body{overflow:hidden}
   #fsBtn{position:absolute;top:10px;right:68px;width:46px;height:46px;border-radius:12px;border:0;background:#0b1a2a99;color:#fff;font-size:24px}
@@ -171,6 +178,7 @@
 <body>
 <div id="view">
   <button id="pcFs" aria-label="Pantalla completa" title="Pantalla completa (F)">⛶</button>
+  <button id="profBtn" aria-label="Profiling" title="Profiling: vértices, draw calls y tiempos">📊</button><div id="prof" hidden><button id="profCull">Culling por trozos: ON</button><div id="profTxt"></div></div>
   <div id="hud"></div><div id="ping"></div>
   <div id="touch"><div id="stick"><div id="knob"></div></div>
     <button id="fsBtn" aria-label="Pantalla completa">⛶</button><button id="tabBtn" aria-label="Ranking">🏆</button><div class="tbtns"><button data-btn="lob">Parábola</button><button data-btn="fire">Recto</button></div></div>
@@ -1243,7 +1251,7 @@ const Render = (() => {
     level = new THREE.Group(); levelKey = MAP.id; scene.add(level);
     const ground = new THREE.Mesh(new THREE.CircleGeometry(CFG.R + 2, 96), new THREE.MeshLambertMaterial({ map: groundTex = sandTex(CFG.R) }));
     ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; level.add(ground);
-    buildWalls(); level.add(arenaDecor(CFG.R));
+    buildWalls(); level.add(cullChunks(arenaDecor(CFG.R)));
   }
   let wallStoneTex = null;   // la textura de suelo de Ella en gris neutro y con poco contraste: efecto piedra para el muro del borde
   function getWallStoneTex() {
@@ -1292,6 +1300,38 @@ const Render = (() => {
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); geo.setAttribute('aOff', new THREE.Float32BufferAttribute(offs, 2));
     const m = new THREE.Mesh(geo, worldUV(new THREE.MeshLambertMaterial({ vertexColors: true, map: getWallStoneTex() }), 130, 1.5, 22)); m.castShadow = m.receiveShadow = true; return m;   // UV del mundo (triplanar): sin estirarse en curvas ni bordes redondeados
   }
+  // FRUSTUM CULLING POR TROZOS (sectores x anillos): three.js solo descarta objetos enteros fuera de cámara, y el paisaje eran pocas mallas
+  // gigantes (terreno, muro del borde, pinos, hierba...) que siempre tocaban la pantalla. Aquí se parten en N sectores
+  // por ángulo alrededor del centro, cada uno con su esfera envolvente: lo que queda fuera de cámara (o del cuadro de
+  // sombras) no se dibuja. Los trozos comparten los buffers de la malla original (no gasta memoria extra).
+  let cullOn = true;   // lo cambia el panel de profiling
+  function cullChunks(root, N = 12) {
+    const RINGS = [0.5, 1.15, 1.6, 2.5, 4, 7, 12].map(k => k * CFG.R), NC = N * (RINGS.length + 1);   // + anillos: trozos compactos (cerca y lejos por separado)
+    const sec = (x, z) => { const d = Math.hypot(x, z), ring = RINGS.findIndex(r => d < r); return Math.min(N - 1, Math.floor((Math.atan2(z, x) / (2 * Math.PI) + 0.5) * N)) + N * (ring < 0 ? RINGS.length : ring); }, V = new THREE.Vector3();
+    const share = (g, idx) => { const c = new THREE.BufferGeometry(); for (const k in g.attributes) c.setAttribute(k, g.attributes[k]); if (idx) c.setIndex(idx); c.groups = g.groups; return c; };
+    const sphere = (pts, pad) => { const b = new THREE.Box3(); pts.forEach(([p]) => b.expandByPoint(p)); const c = b.getCenter(new THREE.Vector3()); let r = 0; pts.forEach(([p, q]) => r = Math.max(r, p.distanceTo(c) + q)); return new THREE.Sphere(c, r + pad); };
+    const copy = (o, m) => { m.position.copy(o.position); m.quaternion.copy(o.quaternion); m.scale.copy(o.scale); m.castShadow = o.castShadow; m.receiveShadow = o.receiveShadow; m.renderOrder = o.renderOrder; return m; };
+    const todo = []; root.traverse(o => { if (o.isMesh && (o.frustumCulled || o.isInstancedMesh) && !o.material.isShaderMaterial) todo.push(o); });   // InstancedMesh nace con frustumCulled = false en r128: nunca se descartaba
+    for (const o of todo) {
+      const g = o.geometry, parent = o.parent; o.updateMatrix(); if (!g.boundingSphere) g.computeBoundingSphere();
+      if (Object.values(g.attributes).some(a => a.isInstancedBufferAttribute)) continue;
+      const out = [];
+      if (o.isInstancedMesh) {
+        const vi = g.index ? g.index.count : g.attributes.position.count; if (o.count < 24 || o.count * vi < 6000) continue;   // poca cosa: no compensa más llamadas de dibujo
+        const M = new THREE.Matrix4(), T = new THREE.Vector3(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), B = Array.from({ length: NC }, () => []), br = g.boundingSphere.radius, bc = g.boundingSphere.center;
+        for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, M); M.decompose(T, Q, S); const w = bc.clone().applyMatrix4(M); V.copy(w).applyMatrix4(o.matrix); B[sec(V.x, V.z)].push([w, br * Math.max(S.x, S.y, S.z), M.clone()]); }
+        B.forEach(b => { if (!b.length) return; const cg = share(g, g.index); cg.boundingSphere = sphere(b, 0); const m = copy(o, new THREE.InstancedMesh(cg, o.material, b.length)); m.frustumCulled = true; b.forEach(([, , M2], i) => m.setMatrixAt(i, M2)); out.push(m); });
+      } else {
+        const P = g.attributes.position, n = g.index ? g.index.count : P.count; if (n < 3000 || g.groups.length > 1) continue;
+        const ix = i => g.index ? g.index.getX(i) : i, B = Array.from({ length: NC }, () => []);
+        for (let t = 0; t < n; t += 3) { const a = ix(t), b = ix(t + 1), c = ix(t + 2); V.set((P.getX(a) + P.getX(b) + P.getX(c)) / 3, (P.getY(a) + P.getY(b) + P.getY(c)) / 3, (P.getZ(a) + P.getZ(b) + P.getZ(c)) / 3).applyMatrix4(o.matrix); B[sec(V.x, V.z)].push(a, b, c); }
+        B.forEach(b => { if (!b.length) return; const cg = share(g, new THREE.BufferAttribute(P.count > 65535 ? new Uint32Array(b) : new Uint16Array(b), 1));
+          cg.boundingSphere = sphere(b.map(i => [new THREE.Vector3(P.getX(i), P.getY(i), P.getZ(i)), 0]), 0.5); out.push(copy(o, new THREE.Mesh(cg, o.material))); });
+      }
+      out.forEach(m => { m.userData.chunk = true; if (!cullOn) m.frustumCulled = false; }); parent.remove(o); out.forEach(m => parent.add(m));
+    }
+    return root;
+  }
   function buildStatic() {   // borde y paisaje: solo dependen del tamaño del mapa
     if (stat) scene.remove(stat);
     stat = new THREE.Group(); statKey = MAP.key; scene.add(stat);
@@ -1299,7 +1339,7 @@ const Render = (() => {
     // Cada bloque es una caja redondeada con muchos loops a lo largo, doblada sobre el círculo (bend); las franjas son
     // polígonos de la malla (loops inclinados) pintados de amarillo. Todo en una sola malla con colores por vértice.
     stat.add(borderWall(CFG.R));
-    stat.add(decor(CFG.R));
+    stat.add(decor(CFG.R)); cullChunks(stat);
     const half = CFG.W / 2 + 60;
     Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half }); sun.shadow.camera.updateProjectionMatrix();
   }
@@ -1307,17 +1347,17 @@ const Render = (() => {
   let crateGeoC = null;
   function crateModel() {
     if (crateGeoC) return crateGeoC;
-    const pos = [], nor = [], col = [], M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), T = new THREE.Vector3(), S = new THREE.Vector3(), N3 = new THREE.Matrix3();
+    const pos = [], nor = [], col = [], uvs = [], M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), T = new THREE.Vector3(), S = new THREE.Vector3(), N3 = new THREE.Matrix3();   // uvs: solo los paneles leen la textura de AO; el resto apunta a su centro (blanco)
     const piece = (x, y, z, sx, sy, sz, rx, ry, rz, hex) => {   // cada pieza es una caja con todas las aristas redondeadas (como las piedras)
       const g = roundBox(sx, sy, sz, Math.min(sx, sy, sz) * 0.14, 2).toNonIndexed(); M.compose(T.set(x, y, z), Q.setFromEuler(E.set(rx, ry, rz)), S.set(1, 1, 1)); g.applyMatrix4(M);
       const P = g.attributes.position, N = g.attributes.normal, c = new THREE.Color(hex);
-      for (let i = 0; i < P.count; i++) { pos.push(P.getX(i), P.getY(i), P.getZ(i)); nor.push(N.getX(i), N.getY(i), N.getZ(i)); col.push(c.r, c.g, c.b); } };
+      for (let i = 0; i < P.count; i++) { pos.push(P.getX(i), P.getY(i), P.getZ(i)); nor.push(N.getX(i), N.getY(i), N.getZ(i)); col.push(c.r, c.g, c.b); uvs.push(0.5, 0.5); } };
     const t = 0.14, core = 0.94, F = '#bf8648', X = '#bf8648', B = '#bf8648';   // un solo color: el más claro
-    for (const [n, h] of [[[0, 0, 1], [1, 0, 0]], [[0, 0, -1], [1, 0, 0]], [[1, 0, 0], [0, 0, 1]], [[-1, 0, 0], [0, 0, 1]], [[0, 1, 0], [1, 0, 0]]]) {   // núcleo: solo el cuadrado visible dentro del marco (sin la base), malla fina para el AO
-      const nv = new THREE.Vector3(...n), hv = new THREE.Vector3(...h), g = new THREE.PlaneGeometry(1 - 2 * t + 0.03, 1 - 2 * t + 0.03, 22, 22).toNonIndexed();
+    for (const [n, h] of [[[0, 0, 1], [1, 0, 0]], [[0, 0, -1], [1, 0, 0]], [[1, 0, 0], [0, 0, 1]], [[-1, 0, 0], [0, 0, 1]], [[0, 1, 0], [1, 0, 0]]]) {   // núcleo: solo el cuadrado visible dentro del marco (sin la base); 2 triángulos por cara, el AO va en textura (crateAOTex)
+      const nv = new THREE.Vector3(...n), hv = new THREE.Vector3(...h), g = new THREE.PlaneGeometry(1 - 2 * t + 0.03, 1 - 2 * t + 0.03, 1, 1).toNonIndexed();
       g.applyMatrix4(new THREE.Matrix4().makeBasis(hv, nv.clone().cross(hv), nv).setPosition(nv.clone().multiplyScalar(core / 2)));
-      const P = g.attributes.position, N = g.attributes.normal, c = new THREE.Color(B);
-      for (let i = 0; i < P.count; i++) { pos.push(P.getX(i), P.getY(i), P.getZ(i)); nor.push(N.getX(i), N.getY(i), N.getZ(i)); col.push(c.r, c.g, c.b); } }
+      const P = g.attributes.position, N = g.attributes.normal, U = g.attributes.uv, c = new THREE.Color(B);
+      for (let i = 0; i < P.count; i++) { pos.push(P.getX(i), P.getY(i), P.getZ(i)); nor.push(N.getX(i), N.getY(i), N.getZ(i)); col.push(c.r, c.g, c.b); uvs.push(U.getX(i), U.getY(i)); } }
     for (const a of [0, 1, 2]) for (const u of [-1, 1]) for (const v of [-1, 1]) {   // marco: 12 listones en las aristas
       const c = [0, 0, 0], sz = [t, t, t]; sz[a] = 1; const [b1, b2] = [0, 1, 2].filter(q => q !== a); c[b1] = u * (0.5 - t / 2); c[b2] = v * (0.5 - t / 2);
       piece(c[0], c[1], c[2], sz[0], sz[1], sz[2], 0, 0, 0, F); }
@@ -1328,7 +1368,7 @@ const Render = (() => {
       for (const [cx, cy, a0] of corners) for (let k = 0; k <= n; k++) { const a = a0 + k / n * Math.PI / 2; prof.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r, Math.cos(a), Math.sin(a)]); }
       const W = (u, v, l) => new THREE.Vector3().copy(cen).addScaledVector(side, u).addScaledVector(up, v).addScaledVector(ax, l);
       const Nn = (nu, nv) => new THREE.Vector3().addScaledVector(side, nu).addScaledVector(up, nv).normalize();
-      const push = (p, nn) => { pos.push(p.x, p.y, p.z); nor.push(nn.x, nn.y, nn.z); col.push(c.r, c.g, c.b); };
+      const push = (p, nn) => { pos.push(p.x, p.y, p.z); nor.push(nn.x, nn.y, nn.z); col.push(c.r, c.g, c.b); uvs.push(0.5, 0.5); };
       for (let q = 0; q < prof.length - 1; q++) {   // laterales: el tramo de abajo (cara interior) no existe porque el perfil se abre ahí
         const A = prof[q], B2 = prof[q + 1], a1 = W(A[0], A[1], -L / 2), a2 = W(A[0], A[1], L / 2), b1 = W(B2[0], B2[1], -L / 2), b2 = W(B2[0], B2[1], L / 2), na = Nn(A[2], A[3]), nb = Nn(B2[2], B2[3]);
         push(a1, na); push(b1, nb); push(a2, na); push(a2, na); push(b1, nb); push(b2, nb); }
@@ -1353,8 +1393,25 @@ const Render = (() => {
           ao = (0.79 + 0.21 * sm(e / 0.16)) * (dp > 0 && Math.abs(P3[ap]) < core / 2 + 0.002 ? 0.85 + 0.15 * sm(dp / 0.12) : 1); }
         else ao = 0.87; }   // laterales de las aspas
       for (let k = 0; k < 3; k++) col[i + k] *= ao; }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     return crateGeoC = g;
+  }
+  // AO de los paneles horneado en textura (la misma fórmula que antes iba en los vértices de una malla de 22x22): rincones junto al marco y sombra junto a las aspas
+  let crateAOTex = null;
+  function getCrateAOTex() {
+    if (crateAOTex) return crateAOTex;
+    const N = 256, t = 0.14, w = 0.17, s = 1 - 2 * t + 0.03, c = document.createElement('canvas'); c.width = c.height = N;
+    const x = c.getContext('2d'), id = x.createImageData(N, N), D = id.data, sm = v => { v = Math.min(1, Math.max(0, v)); return v * v * (3 - 2 * v); };
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const u = ((i + 0.5) / N - 0.5) * s, v = ((j + 0.5) / N - 0.5) * s, e = 0.5 - t - Math.max(Math.abs(u), Math.abs(v));
+      const dp = Math.min(Math.abs(u - v), Math.abs(u + v)) * Math.SQRT1_2 - w / 2, ao = e > 0 ? (0.79 + 0.21 * sm(e / 0.16)) * (dp > 0 ? 0.85 + 0.15 * sm(dp / 0.12) : 1) : 0.79;
+      const q = (j * N + i) * 4; D[q] = D[q + 1] = D[q + 2] = Math.round(ao * 255); D[q + 3] = 255; }
+    x.putImageData(id, 0, 0); return crateAOTex = new THREE.CanvasTexture(c);
+  }
+  function crateMat() {   // madera (ruido triplanar) x AO de los paneles (por UV)
+    const m = worldUV(new THREE.MeshLambertMaterial({ vertexColors: true, map: getCrateNoiseTex() }), 60, 0.8, CFG.wallH * 1.15), base = m.onBeforeCompile, ao = getCrateAOTex();
+    m.onBeforeCompile = sh => { base(sh); sh.uniforms.uCrateAO = { value: ao };
+      sh.fragmentShader = 'uniform sampler2D uCrateAO;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= texture2D(uCrateAO, vUv).r;'); };
+    const key = m.customProgramCacheKey; m.customProgramCacheKey = () => key() + '_crateAO'; return m;
   }
   // UV del mundo (triplanar): la textura se proyecta desde X, Y y Z en coordenadas del mundo; si el bloque se mueve, el patrón se queda quieto
   // + desfase aleatorio por bloque (atributo aOff: por instancia en los obstáculos, por vértice en el muro del borde)
@@ -1389,7 +1446,7 @@ const Render = (() => {
     const groups = {}; wallInst = []; wallShakes.clear();
     const gIdx = {}; MAP.walls.forEach((w, idx) => { const k = w[4] || 'stone', key = k === 'stone' ? `stone|${w[2]}|${w[3]}` : k; (groups[key] = groups[key] || []).push(w); (gIdx[key] = gIdx[key] || []).push(idx); wallInst[idx] = { k, key, j: groups[key].length - 1 }; });
     const H0 = CFG.wallH, stoneMat = worldUV(new THREE.MeshLambertMaterial({ map: getWallStoneTex(), color: '#a47a54' }), 160, 2.2, H0), crateGeo = crateModel();   // piedra: misma textura gris que el muro, teñida de marrón
-    const looks = { crate: [crateGeo, worldUV(new THREE.MeshLambertMaterial({ vertexColors: true, map: getCrateNoiseTex() }), 60, 0.8, H0 * 1.15), 1.15],
+    const looks = { crate: [crateGeo, crateMat(), 1.15],
       barrel: [barrelGeo, [worldUV(new THREE.MeshLambertMaterial({ color: '#d24c40' }), 0, 1, H0 * 1.1), worldUV(new THREE.MeshLambertMaterial({ color: '#d9d9d4' }), 0, 1, H0 * 1.1)], 1.1] };
     for (const key in groups) {
       const k = key.split('|')[0], w0 = groups[key][0], H = CFG.wallH;
@@ -2024,6 +2081,55 @@ const Render = (() => {
     (function spin(now) { if (canvas.offsetParent) { if (o.angle == null) t.g.rotation.y += 0.008; t.animate(now || 0); r2.render(sc, cam); } requestAnimationFrame(spin); })();
     return { setColor: c => t.paint(c) };
   };
+  // PROFILING (botón 📊): cuenta en la propia API de WebGL las llamadas de dibujo y los vértices (índices x instancias)
+  // de cada frame, separando pantalla y pasada de sombras, y mide los tiempos de CPU. Solo cuenta con el panel abierto.
+  // El botón del panel enciende/apaga el culling por trozos (cullChunks) en directo, para comparar.
+  const Prof = (() => {
+    const gl = renderer.getContext(), C = Object.getPrototypeOf(gl), cur = { c: 0, v: 0, sc: 0, sv: 0 }, P = { on: false, cull: true }; let fbo = false;
+    const bf = C.bindFramebuffer; C.bindFramebuffer = function (t, f) { if (this === gl) fbo = !!f; return bf.call(this, t, f); };
+    for (const f of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) { const o = C[f]; if (!o) continue;
+      C[f] = function (...a) { if (P.on && this === gl) { const n = (f.startsWith('drawElements') ? a[1] : a[2]) * (f.endsWith('Instanced') ? a[a.length - 1] : 1); if (fbo) { cur.sc++; cur.sv += n; } else { cur.c++; cur.v += n; } } return o.apply(this, a); }; }
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info'), gpu = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+    const btn = document.getElementById('profBtn'), box = document.getElementById('prof'), txt = document.getElementById('profTxt'), cb = document.getElementById('profCull');
+    let W = null, lastNow = 0, shown = 0;
+    const reset = () => W = { n: 0, dt: 0, dtMax: 0, slow: 0, loop: 0, loopMax: 0, ren: 0, renMax: 0, c: 0, v: 0, sc: 0, sv: 0, tri: 0 };
+    const stop = el => ['pointerdown', 'touchstart', 'mousedown', 'click'].forEach(ev => el.addEventListener(ev, e => e.stopPropagation()));
+    stop(btn); stop(box);
+    btn.onclick = () => { P.on = !P.on; btn.classList.toggle('on', P.on); box.hidden = !P.on; reset(); lastNow = 0; };
+    P.applyCull = () => scene.traverse(o => { if (o.userData.chunk) o.frustumCulled = P.cull; });
+    cb.onclick = () => { P.cull = cullOn = !P.cull; P.applyCull(); cb.textContent = 'Culling por trozos: ' + (P.cull ? 'ON' : 'OFF'); cb.classList.toggle('off', !P.cull); reset(); lastNow = 0; };
+    const k = x => x >= 1e6 ? (x / 1e6).toFixed(2) + ' M' : x >= 1e3 ? (x / 1e3).toFixed(1) + ' k' : String(Math.round(x));
+    P.render = ms => { if (!P.on) return; const now = performance.now();
+      if (lastNow) { const dt = now - lastNow; W.n++; W.dt += dt; W.dtMax = Math.max(W.dtMax, dt); if (dt > 1000 / 45) W.slow++; }
+      lastNow = now; W.ren += ms; W.renMax = Math.max(W.renMax, ms); W.c += cur.c; W.v += cur.v; W.sc += cur.sc; W.sv += cur.sv; W.tri += renderer.info.render.triangles;
+      cur.c = cur.v = cur.sc = cur.sv = 0;
+      if (now - shown > 500 && W.n) { shown = now; const n = W.n, m = renderer.info.memory; let objs = 0, inst = 0; scene.traverseVisible(o => { if (o.isMesh || o.isPoints) { objs++; if (o.isInstancedMesh) inst += o.count; } });
+        const mem = performance.memory ? (performance.memory.usedJSHeapSize / 1048576).toFixed(0) + ' MB' : 'n/d', cv = renderer.domElement;
+        txt.innerHTML = [
+          '<b>RENDIMIENTO</b>',
+          'FPS              ' + (1000 / (W.dt / n)).toFixed(0),
+          'Frame (ms)       ' + (W.dt / n).toFixed(1) + '  máx ' + W.dtMax.toFixed(1),
+          'Frames lentos    ' + (W.slow / n * 100).toFixed(0) + ' %  (<45 fps)',
+          'CPU juego (ms)   ' + (W.loop / n).toFixed(2) + '  máx ' + W.loopMax.toFixed(1),
+          'CPU render (ms)  ' + (W.ren / n).toFixed(2) + '  máx ' + W.renMax.toFixed(1),
+          '', '<b>DIBUJO por frame</b>',
+          'Draw calls       ' + k((W.c + W.sc) / n) + '  (pantalla ' + k(W.c / n) + ', sombras ' + k(W.sc / n) + ')',
+          'Vértices         ' + k((W.v + W.sv) / n) + '  (pantalla ' + k(W.v / n) + ', sombras ' + k(W.sv / n) + ')',
+          'Triángulos       ' + k(W.tri / n),
+          'Objetos visibles ' + objs + '  (instancias ' + k(inst) + ')',
+          'Partículas       ' + (smokeCubes.count + dustCubes.count) + '  (humo ' + smokeCubes.count + ', polvo ' + dustCubes.count + ')',
+          '', '<b>GPU y memoria</b>',
+          'Resolución       ' + cv.width + '×' + cv.height + '  (pixel ratio ' + pixelRatio.toFixed(2) + ')',
+          'Mapa de sombras  ' + sun.shadow.mapSize.x + ' px',
+          'Geometrías       ' + m.geometries + '   Texturas ' + m.textures,
+          'Shaders          ' + renderer.info.programs.length,
+          'Memoria JS       ' + mem,
+          'GPU  ' + String(gpu).slice(0, 46)].join('\n');
+        reset(); } };
+    P.loop = ms => { if (!P.on || !W) return; W.loop += ms; W.loopMax = Math.max(W.loopMax, ms); };
+    return P;
+  })();
+  draw.prof = Prof;
   return draw;
   function draw(s, localId) {
     lastS = s; if (edit.on && s.phase !== 'menu') draw.edit(false); if (!edit.on) camera.up.set(0, 1, 0);
@@ -2131,7 +2237,7 @@ const Render = (() => {
     drawBoard(s, localId, !Attract.on && ((over && now - overAt > 3000) || Keyboard.board() || Touch.board()), !over);   // al acabar: 3 s de cámara al ganador y luego el ranking
     overBtns.hidden = Attract.on || !(me.dead || over); overBtns.dataset.over = over;
     overlay.classList.toggle('spec', !!me.dead && !over && !Attract.on); overlay.classList.toggle('over', over);   // espectador: botones abajo para no tapar la vista
-    renderer.render(scene, camera);
+    const r0 = performance.now(); renderer.render(scene, camera); Prof.render(performance.now() - r0);
   };
 })();
 
@@ -2770,6 +2876,7 @@ const Game = (() => {
   document.getElementById('roomCfg').onclick = e => { e.target.blur(); settings(); };
   document.getElementById('toMenu').onclick = e => { e.target.blur(); menu(); };
   function frame(now) {
+    const t0 = performance.now();
     acc += Math.min(0.25, (now - last) / 1000); last = now;
     if (!Attract.on && Menu.idle && now - idleAt > 4000) startDemo();
     if (Attract.on && state.phase === 'over') { demoOverAt = demoOverAt || now; if (now - demoOverAt > 9000) startDemo(); }   // 9 s mirando a los ganadores y otra
@@ -2784,6 +2891,7 @@ const Game = (() => {
     }
     const v = net() ? view() : state;
     Render(v, localId); Sound.frame(v, localId, paused); Stats.frame(net() ? (snaps.length ? { ...v, ev: snaps[snaps.length - 1].ev } : v) : v, localId, paused);
+    Render.prof.loop(performance.now() - t0);
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
