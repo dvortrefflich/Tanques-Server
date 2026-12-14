@@ -29,10 +29,10 @@
   #profBtn{position:absolute;top:50px;left:12px;z-index:40;width:36px;height:36px;border-radius:10px;border:0;background:#0b1a2a99;color:#fff;font-size:18px;cursor:pointer}
   #profBtn.on{background:#2f7de1}
   #prof{position:absolute;top:50px;left:56px;z-index:40;background:#0b1a2ad9;color:#e8f0f8;font:12px/1.35 ui-monospace,Menlo,Consolas,monospace;padding:8px 10px;border-radius:10px;white-space:pre;max-height:calc(100% - 60px);overflow:hidden;pointer-events:none}
-  body.touch #prof{font-size:9.5px;line-height:1.3;padding:6px 8px}body.touch #profCull{padding:4px;font-size:11px}
+  body.touch #prof{font-size:9.5px;line-height:1.3;padding:6px 8px}body.touch #profCull,body.touch #profLod{padding:4px;font-size:11px}
   #prof b{color:#ffd35a;font-weight:600}
-  #profCull{pointer-events:auto;display:block;width:100%;margin:0 0 6px;padding:6px;border:0;border-radius:8px;font:600 12px system-ui,sans-serif;color:#fff;background:#2e9d4f;cursor:pointer}
-  #profCull.off{background:#c0392b}
+  #profCull,#profLod{pointer-events:auto;display:block;width:100%;margin:0 0 6px;padding:6px;border:0;border-radius:8px;font:600 12px system-ui,sans-serif;color:#fff;background:#2e9d4f;cursor:pointer}
+  #profCull.off,#profLod.off{background:#c0392b}
   body.ingame #pcFs{right:96px}body.touch #pcFs{display:none}body.demo #pcFs{right:12px}
   :fullscreen #view{width:100vw;height:100vh;margin:0;border-radius:0}:fullscreen body{overflow:hidden}
   #fsBtn{position:absolute;top:10px;right:68px;width:46px;height:46px;border-radius:12px;border:0;background:#0b1a2a99;color:#fff;font-size:24px}
@@ -178,7 +178,7 @@
 <body>
 <div id="view">
   <button id="pcFs" aria-label="Pantalla completa" title="Pantalla completa (F)">⛶</button>
-  <button id="profBtn" aria-label="Profiling" title="Profiling: vértices, draw calls y tiempos">📊</button><div id="prof" hidden><button id="profCull">Culling por trozos: ON</button><div id="profTxt"></div></div>
+  <button id="profBtn" aria-label="Profiling" title="Profiling: vértices, draw calls y tiempos">📊</button><div id="prof" hidden><button id="profCull">Culling por trozos: ON</button><button id="profLod">LODs: ON</button><div id="profTxt"></div></div>
   <div id="hud"></div><div id="ping"></div>
   <div id="touch"><div id="stick"><div id="knob"></div></div>
     <button id="fsBtn" aria-label="Pantalla completa">⛶</button><button id="tabBtn" aria-label="Ranking">🏆</button><div class="tbtns"><button data-btn="lob">Parábola</button><button data-btn="fire">Recto</button></div></div>
@@ -981,7 +981,8 @@ const Render = (() => {
     inst(pineGeo(3, 5), treeMat, T3); inst(pineGeo(4, 9), treeMat, T4);   // fuera del cuadro de sombras: no echan sombra
     // rocas grises fuera de la arena y piedrecitas dentro
     const rocks = []; for (let i = 0; i < 40; i++) { const [x, z] = ring(rnd() * 7, R + 40 + rnd() * 500), s = 10 + rnd() * 26; rocks.push([x, s * 0.25 + H(x, z), z, s * 1.3, s * 0.8, s, rnd() * 3]); }
-    inst(bevelDodeca(0.12, 3), worldUV(new THREE.MeshLambertMaterial({ color: '#8a8e96', emissive: '#303236', map: getWallStoneTex() }), 70, 2.2), rocks);   // emissive: la cara en sombra nunca queda muy oscura
+    const rockGeo = bevelDodeca(0.12, 3); CHUNK_LOD.set(rockGeo, { lo: pebbleGeo, d: 420 });   // lejos: dodecaedro sin chaflán
+    inst(rockGeo, worldUV(new THREE.MeshLambertMaterial({ color: '#8a8e96', emissive: '#303236', map: getWallStoneTex() }), 70, 2.2), rocks);   // emissive: la cara en sombra nunca queda muy oscura
     // matas de hierba: junto al muro (por fuera) y al pie de los bloques
     for (let i = 0; i < 108; i++) { const [x, z] = ring(rnd() * 7, R + 22 + rnd() * 160); grassPatch(L, x, z, 0.8 + rnd() * 0.8, rnd, rnd() < 0.3, H(x, z)); }
     GRASS_GEOS.forEach((geo, i) => inst(geo, tuftMat, L[i]));
@@ -1012,6 +1013,8 @@ const Render = (() => {
   };
   const tuftGeo = grassGeo(7, 11, 0.12), tuft3Geo = grassGeo(3, 23, 0.08), bladeGeo = grassGeo(1, 5, 0), blade2Geo = grassGeo(1, 41, 0), tuftMat = new THREE.MeshLambertMaterial({ vertexColors: true });
   const GRASS_GEOS = [tuftGeo, tuft3Geo, bladeGeo, blade2Geo];
+  // LOD por trozos del paisaje (cullChunks): geometría -> { lo: geometría simple o null (= no se dibuja), d: distancia }
+  const CHUNK_LOD = new Map(); GRASS_GEOS.forEach(g => CHUNK_LOD.set(g, { lo: null, d: 520 }));
   // una "mancha" de césped: a veces una mata con hojas sueltas alrededor, a veces solo unas pocas hojas sueltas
   function grassPatch(L, x, z, s, rand, onlyLoose, y = 0) {
     const put = (gi, px, pz, k) => L[gi].push([px, y, pz, 7 * s * k, 10.5 * s * k, 7 * s * k, rand() * 7]);
@@ -1199,13 +1202,14 @@ const Render = (() => {
     [0.455, 0.41], [0.47, 0.44], [0.47, 0.48], [0.43, 0.5], [0.4, 0.5], [0.39, 0.46], [0, 0.46]];
   const bCum = [0]; for (let k = 1; k < BP.length; k++) bCum.push(bCum[k - 1] + Math.hypot(BP[k][0] - BP[k - 1][0], BP[k][1] - BP[k - 1][1]));
   const bLen = bCum[bCum.length - 1];
-  const barrelGeo = new THREE.LatheGeometry(BP.map(([x, y]) => new THREE.Vector2(x, y)), 32);   // abombado, con aros y tapa hundida
+  const makeBarrel = seg => { const barrelGeo = new THREE.LatheGeometry(BP.map(([x, y]) => new THREE.Vector2(x, y)), seg);   // abombado, con aros y tapa hundida
   { const uv = barrelGeo.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setY(k, bCum[k % BP.length] / bLen); }
   { // sin textura: dos materiales por polígonos (0 rojo, 1 aros blancos)
     const idx = barrelGeo.index.array, red = [], white = [], nP = BP.length;
     for (let t = 0; t < idx.length / 3; t++) { const j = Math.floor(t / 2) % (nP - 1), y = (BP[j][1] + BP[j + 1][1]) / 2;
       (Math.abs(Math.abs(y) - 0.2) < 0.03 ? white : red).push(idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]); }
-    barrelGeo.setIndex(red.concat(white)); barrelGeo.clearGroups(); barrelGeo.addGroup(0, red.length, 0); barrelGeo.addGroup(red.length, white.length, 1); barrelGeo.computeVertexNormals(); }
+    barrelGeo.setIndex(red.concat(white)); barrelGeo.clearGroups(); barrelGeo.addGroup(0, red.length, 0); barrelGeo.addGroup(red.length, white.length, 1); barrelGeo.computeVertexNormals(); } return barrelGeo; };
+  const barrelGeo = makeBarrel(32), barrelLo = makeBarrel(10);   // barrelLo: LOD lejano
   const barrelTex = canvasTex(128, 256, (x, w, h) => {
     for (let y = 0; y < h; y++) {
       const d = (1 - (y + 0.5) / h) * bLen; let k = 1; while (k < BP.length - 1 && bCum[k] < d) k++;
@@ -1246,7 +1250,7 @@ const Render = (() => {
   let stat = null, statKey = null, groundTex = null;
   function buildLevel() {   // al cambiar de mapa: todo; al editar la arena: solo suelo, obstáculos, piedrecitas y hierba de dentro
     if (statKey !== MAP.key) buildStatic();
-    if (level) { scene.remove(level); level.traverse(o => { if (o.isInstancedMesh && o.geometry !== barrelGeo && o.geometry !== pebbleGeo && o.geometry !== crateGeoC && o.geometry !== crateProxyGeo && !GRASS_GEOS.includes(o.geometry)) o.geometry.dispose(); }); }
+    if (level) { scene.remove(level); level.traverse(o => { if (o.isInstancedMesh && o.geometry !== barrelGeo && o.geometry !== pebbleGeo && o.geometry !== crateGeoC && o.geometry !== crateGeoLo && o.geometry !== barrelLo && o.geometry !== crateProxyGeo && !GRASS_GEOS.includes(o.geometry)) o.geometry.dispose(); }); }
     if (groundTex) groundTex.dispose();
     level = new THREE.Group(); levelKey = MAP.id; scene.add(level);
     const ground = new THREE.Mesh(new THREE.CircleGeometry(CFG.R + 2, 96), new THREE.MeshLambertMaterial({ map: groundTex = sandTex(CFG.R) }));
@@ -1305,6 +1309,11 @@ const Render = (() => {
   // por ángulo alrededor del centro, cada uno con su esfera envolvente: lo que queda fuera de cámara (o del cuadro de
   // sombras) no se dibuja. Los trozos comparten los buffers de la malla original (no gasta memoria extra).
   let cullOn = true;   // lo cambia el panel de profiling
+  let chunkLods = [];
+  function updateChunkLods() {   // trozos lejanos: geometría simple (rocas) o nada (hierba)
+    const cp = camera.position, alive = new Map(), live = r => { if (!alive.has(r)) { let o = r; while (o.parent) o = o.parent; alive.set(r, o === scene); } return alive.get(r); };
+    chunkLods = chunkLods.filter(L => live(L.root));
+    for (const L of chunkLods) { const far = lodOn && cp.distanceTo(L.c) - L.r > L.d; if (L.m.visible === far) { L.m.visible = !far; if (L.lo) L.lo.visible = far; } } }
   function cullChunks(root, N = 12) {
     const RINGS = [0.5, 1.15, 1.6, 2.5, 4, 7, 12].map(k => k * CFG.R), NC = N * (RINGS.length + 1);   // + anillos: trozos compactos (cerca y lejos por separado)
     const sec = (x, z) => { const d = Math.hypot(x, z), ring = RINGS.findIndex(r => d < r); return Math.min(N - 1, Math.floor((Math.atan2(z, x) / (2 * Math.PI) + 0.5) * N)) + N * (ring < 0 ? RINGS.length : ring); }, V = new THREE.Vector3();
@@ -1320,7 +1329,9 @@ const Render = (() => {
         const vi = g.index ? g.index.count : g.attributes.position.count; if (o.count < 24 || o.count * vi < 6000) continue;   // poca cosa: no compensa más llamadas de dibujo
         const M = new THREE.Matrix4(), T = new THREE.Vector3(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), B = Array.from({ length: NC }, () => []), br = g.boundingSphere.radius, bc = g.boundingSphere.center;
         for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, M); M.decompose(T, Q, S); const w = bc.clone().applyMatrix4(M); V.copy(w).applyMatrix4(o.matrix); B[sec(V.x, V.z)].push([w, br * Math.max(S.x, S.y, S.z), M.clone()]); }
-        B.forEach(b => { if (!b.length) return; const cg = share(g, g.index); cg.boundingSphere = sphere(b, 0); const m = copy(o, new THREE.InstancedMesh(cg, o.material, b.length)); m.frustumCulled = true; b.forEach(([, , M2], i) => m.setMatrixAt(i, M2)); out.push(m); });
+        B.forEach(b => { if (!b.length) return; const cg = share(g, g.index); cg.boundingSphere = sphere(b, 0); const m = copy(o, new THREE.InstancedMesh(cg, o.material, b.length)); m.frustumCulled = true; b.forEach(([, , M2], i) => m.setMatrixAt(i, M2)); out.push(m);
+          const L = CHUNK_LOD.get(g); if (L) { let lo = null; if (L.lo) { const lg = share(L.lo, L.lo.index); lg.boundingSphere = cg.boundingSphere; lo = copy(o, new THREE.InstancedMesh(lg, o.material, b.length)); lo.instanceMatrix = m.instanceMatrix; lo.frustumCulled = true; lo.visible = false; out.push(lo); }
+            chunkLods.push({ root, m, lo, c: cg.boundingSphere.center.clone().applyMatrix4(o.matrix), r: cg.boundingSphere.radius, d: L.d }); } });
       } else {
         const P = g.attributes.position, n = g.index ? g.index.count : P.count; if (n < 3000 || g.groups.length > 1) continue;
         const ix = i => g.index ? g.index.getX(i) : i, B = Array.from({ length: NC }, () => []);
@@ -1344,12 +1355,24 @@ const Render = (() => {
     Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half }); sun.shadow.camera.updateProjectionMatrix();
   }
   // caja de madera MODELADA (como el concept): núcleo, marco en las 12 aristas que sobresale y aspa en X en los 4 lados y arriba
-  let crateGeoC = null;
-  function crateModel() {
-    if (crateGeoC) return crateGeoC;
+  let crateGeoC = null, crateGeoLo = null;
+  // LOD de obstáculos: la malla original (src) queda invisible y es la que se edita (putWall, sacudidas, borrar); cada
+  // frame sus instancias se reparten entre hi (cerca) y lo (lejos de la cámara, geometría simple). En el tablero, todo hi.
+  const LOD_D = 380; let lodOn = true, wallLods = [];
+  const shareGeo = g => { const c = new THREE.BufferGeometry(); for (const k in g.attributes) if (k !== 'aOff') c.setAttribute(k, g.attributes[k]); c.setIndex(g.index); c.groups = g.groups; return c; };
+  function updateWallLods() {
+    const cp = camera.position, d2 = LOD_D * LOD_D, all = !lodOn || edit.on;
+    for (const L of wallLods) { const A = L.src.instanceMatrix.array, O = L.src.geometry.attributes.aOff.array; let nh = 0, nl = 0;
+      const H = L.hi.instanceMatrix.array, Lo = L.lo.instanceMatrix.array, OH = L.hi.geometry.attributes.aOff.array, OL = L.lo.geometry.attributes.aOff.array;
+      for (let i = 0; i < L.src.count; i++) { const b = i * 16; if (A[b] === 0 && A[b + 5] === 0) continue;   // borrada (escala 0)
+        const dx = A[b + 12] - cp.x, dy = A[b + 13] - cp.y, dz = A[b + 14] - cp.z, far = !all && dx * dx + dy * dy + dz * dz > d2;
+        const n = far ? nl++ : nh++, T = far ? Lo : H, TO = far ? OL : OH; for (let q = 0; q < 16; q++) T[n * 16 + q] = A[b + q]; TO[n * 2] = O[i * 2]; TO[n * 2 + 1] = O[i * 2 + 1]; }
+      L.hi.count = nh; L.lo.count = nl; for (const t of [L.hi, L.lo]) { t.instanceMatrix.needsUpdate = true; t.geometry.attributes.aOff.needsUpdate = true; } } }
+  function crateModel(lo = false) {   // lo: LOD lejano (piezas en caja simple, aspas sin redondeo)
+    if (lo ? crateGeoLo : crateGeoC) return lo ? crateGeoLo : crateGeoC;
     const pos = [], nor = [], col = [], uvs = [], M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), T = new THREE.Vector3(), S = new THREE.Vector3(), N3 = new THREE.Matrix3();   // uvs: solo los paneles leen la textura de AO; el resto apunta a su centro (blanco)
     const piece = (x, y, z, sx, sy, sz, rx, ry, rz, hex) => {   // cada pieza es una caja con todas las aristas redondeadas (como las piedras)
-      const g = roundBox(sx, sy, sz, Math.min(sx, sy, sz) * 0.14, 2).toNonIndexed(); M.compose(T.set(x, y, z), Q.setFromEuler(E.set(rx, ry, rz)), S.set(1, 1, 1)); g.applyMatrix4(M);
+      const g = (lo ? new THREE.BoxGeometry(sx, sy, sz) : roundBox(sx, sy, sz, Math.min(sx, sy, sz) * 0.14, 2)).toNonIndexed(); M.compose(T.set(x, y, z), Q.setFromEuler(E.set(rx, ry, rz)), S.set(1, 1, 1)); g.applyMatrix4(M);
       const P = g.attributes.position, N = g.attributes.normal, c = new THREE.Color(hex);
       for (let i = 0; i < P.count; i++) { pos.push(P.getX(i), P.getY(i), P.getZ(i)); nor.push(N.getX(i), N.getY(i), N.getZ(i)); col.push(c.r, c.g, c.b); uvs.push(0.5, 0.5); } };
     const t = 0.14, core = 0.94, F = '#bf8648', X = '#bf8648', B = '#bf8648';   // un solo color: el más claro
@@ -1382,7 +1405,7 @@ const Render = (() => {
     for (const [nrm, h] of faces) { const v2 = new THREE.Vector3().crossVectors(nrm, h).normalize();
       [[1, 0], [-1, 0.004]].forEach(([sg, lift]) => {   // el segundo listón un pelín más alto: se cruzan sin parpadeos
         const ax = h.clone().multiplyScalar(Math.SQRT1_2).addScaledVector(v2, sg * Math.SQRT1_2).normalize(), cen = nrm.clone().multiplyScalar(core / 2 - 0.004 + lift);
-        plank(L, w, d, rr, 3, cen, ax, nrm, X); }); }
+        plank(L, w, d, rr, lo ? 1 : 3, cen, ax, nrm, X); }); }
     for (let i = 0; i < pos.length; i += 3) {   // AO falso bakeado en los vértices: rincones del panel junto al marco y a las aspas, bajos de las aspas y caras interiores del marco
       const P3 = [pos[i], pos[i + 1], pos[i + 2]], N3v = [nor[i], nor[i + 1], nor[i + 2]], dom = v => [0, 1, 2].reduce((m, k) => Math.abs(v[k]) > Math.abs(v[m]) ? k : m, 0);
       const an = dom(N3v), ap = dom(P3), [k1, k2] = [0, 1, 2].filter(k => k !== ap), u = P3[k1], v = P3[k2], e = 0.5 - t - Math.max(Math.abs(u), Math.abs(v));
@@ -1394,7 +1417,7 @@ const Render = (() => {
         else ao = 0.87; }   // laterales de las aspas
       for (let k = 0; k < 3; k++) col[i + k] *= ao; }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    return crateGeoC = g;
+    return lo ? (crateGeoLo = g) : (crateGeoC = g);
   }
   // AO de los paneles horneado en textura (la misma fórmula que antes iba en los vértices de una malla de 22x22): rincones junto al marco y sombra junto a las aspas
   let crateAOTex = null;
@@ -1443,7 +1466,7 @@ const Render = (() => {
   function buildWalls() {
     // obstáculos: los cuadrados son a veces cajas de madera o barriles (igual en todos los navegadores: depende de su sitio)
     // las piedras van agrupadas por tamaño: cada tamaño tiene su propia caja redondeada (no se estira)
-    const groups = {}; wallInst = []; wallShakes.clear();
+    const groups = {}; wallInst = []; wallShakes.clear(); wallLods = [];
     const gIdx = {}; MAP.walls.forEach((w, idx) => { const k = w[4] || 'stone', key = k === 'stone' ? `stone|${w[2]}|${w[3]}` : k; (groups[key] = groups[key] || []).push(w); (gIdx[key] = gIdx[key] || []).push(idx); wallInst[idx] = { k, key, j: groups[key].length - 1 }; });
     const H0 = CFG.wallH, stoneMat = worldUV(new THREE.MeshLambertMaterial({ map: getWallStoneTex(), color: '#a47a54' }), 160, 2.2, H0), crateGeo = crateModel();   // piedra: misma textura gris que el muro, teñida de marrón
     const looks = { crate: [crateGeo, crateMat(), 1.15],
@@ -1456,7 +1479,10 @@ const Render = (() => {
       if (k === 'crate') {   // la caja no se sombrea a sí misma: la sombra la echa una caja simple invisible (suelo, tanques y demás sí la reciben)
         im.proxy = new THREE.InstancedMesh(crateProxyGeo, crateProxyMat, groups[key].length); im.proxy.castShadow = true; level.add(im.proxy); }
       groups[key].forEach((w, i) => putWall(im, i, k, hk, w));
-      im.castShadow = k !== 'crate'; im.receiveShadow = true; level.add(im); wallInst.forEach(o => { if (o.key === key) Object.assign(o, { im, hk }); });
+      im.castShadow = k !== 'crate'; im.receiveShadow = true; level.add(im);
+      { const n = groups[key].length, twin = g0 => { const g = shareGeo(g0); g.setAttribute('aOff', new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2));
+          const t = new THREE.InstancedMesh(g, m, n); t.castShadow = im.castShadow; t.receiveShadow = true; t.count = 0; level.add(t); return t; };
+        wallLods.push({ src: im, hi: twin(geo), lo: twin(k === 'stone' ? new THREE.BoxGeometry(w0[2], H, w0[3]) : k === 'crate' ? crateModel(true) : barrelLo) }); im.visible = false; } wallInst.forEach(o => { if (o.key === key) Object.assign(o, { im, hk }); });
     }
   }
 
@@ -1582,6 +1608,9 @@ const Render = (() => {
     belly: roundBox(r0 * 1.8, 6, (r0 - 3.5) * 2, 1, 3), turret: filletLathe([[0, 4], [9.4, 4], [10.8, -4], [0, -4]], [0, 1.2, 0, 0], 4, 48),   // torreta en tapper: arriba más estrecha
     mantlet: roundBox(4, 5, 6, 0.8, 3), hatch: new THREE.BoxGeometry(0.01, 0.01, 0.01),
     muzzle: new THREE.LatheGeometry([[2.4, 2], [3.2, 2], [3.2, 2], [3.2, -2], [3.2, -2], [1.6, -2], [1.6, -2], [1.6, 1.6], [1.6, 1.6], [0, 1.6]].reverse().map(([x, y]) => new THREE.Vector2(x, y)), 24) });   // boca con hueco interior (local -y = hacia delante)
+  // LOD del tanque (BLOCKY): versiones simples de las piezas para cuando está lejos de la cámara
+  const tankLo = { hull: new THREE.BoxGeometry(r0 * 2, 10, r0 * 1.5).translate(0, 5, 0), belly: new THREE.BoxGeometry(r0 * 1.8, 6, (r0 - 3.5) * 2),
+    turret: new THREE.CylinderGeometry(9.4, 10.8, 8, 16), mantlet: new THREE.BoxGeometry(4, 5, 6), muzzle: new THREE.CylinderGeometry(3.2, 3.2, 4, 10) };
   function tankModel(c) {   // modelo compartido por la partida y la vista previa del perfil
     const r = CFG.tank.r, g = new THREE.Group();
     const shade = (col, k) => new THREE.Color(col).lerp(new THREE.Color(k > 0 ? '#ffffff' : '#000000'), Math.abs(k));
@@ -1605,6 +1634,9 @@ const Render = (() => {
     const mant = part(tankGeo.mantlet, tex(shade(c, -0.2), boxTex)); mant.position.x = BLOCKY ? 11 : 10; barrel.add(mant);
     const tl = BLOCKY ? r + 4 : r + 8, tube = part(BLOCKY ? new THREE.CylinderGeometry(2.4, 2.4, tl, 24) : new THREE.CylinderGeometry(2.6, 3, r + 8, 20), mat('#3a3d41')); tube.rotation.z = Math.PI / 2; tube.position.x = 12 + tl / 2; barrel.add(tube);
     const muzzle = part(BLOCKY ? tankGeo.muzzle : new THREE.CylinderGeometry(3.6, 3.6, 5, 20), mat('#2a2c2f')); muzzle.rotation.z = Math.PI / 2; muzzle.position.x = r + 18; barrel.add(muzzle);
+    const lodParts = BLOCKY ? [[hull, tankGeo.hull, tankLo.hull], [belly, tankGeo.belly, tankLo.belly], [tur, tankGeo.turret, tankLo.turret], [mant, tankGeo.mantlet, tankLo.mantlet],
+      [muzzle, tankGeo.muzzle, tankLo.muzzle], [tube, tube.geometry, new THREE.CylinderGeometry(2.4, 2.4, tl, 8)]] : [];   // LOD: lejos, piezas simples (cajas y cilindros de pocos lados)
+    let far = false; const lod = f => { if (f === far) return; far = f; lodParts.forEach(([m, hi, lo]) => m.geometry = f ? lo : hi); };
     const painted = [[hull, 0], [belly, -0.35], [tur, 0], [hatch, -0.25], [mant, -0.2], ...fenders.map(f => [f, -0.15])];
     const paint = col => painted.forEach(([m, k]) => m.material.color.copy(shade(col, k)));
     const seed = Math.random() * 100;
@@ -1635,7 +1667,7 @@ const Render = (() => {
       m.scale.setScalar(12 + Math.random() * 3); body.add(m); hmNext = (hmNext + 1) % 10;
     };
     const clearHits = () => { hitMarks.forEach(m => body.remove(m)); hitMarks.length = 0; hmNext = 0; };
-    return { g, turret, pivot, animate, wreck, scorchFade, addMark, clearHits, paint: col => { color = col; paint(col); } };
+    return { g, turret, pivot, animate, wreck, scorchFade, addMark, clearHits, lod, paint: col => { color = col; paint(col); } };
   }
   function nameSprite(name) {   // texto del nombre como sprite (siempre mira a la cámara)
     const c = document.createElement('canvas'); c.width = 256; c.height = 64;
@@ -1645,7 +1677,7 @@ const Render = (() => {
     s.scale.set(72, 18, 1); s.position.y = 14; return s;
   }
   function makeTank(t) {
-    const { g, turret, pivot, paint, animate, wreck, scorchFade, addMark, clearHits } = tankModel(tankColor(t));
+    const { g, turret, pivot, paint, animate, wreck, scorchFade, addMark, clearHits, lod } = tankModel(tankColor(t));
     const bar = new THREE.Group(), seg = 12, gap = 2, n = CFG.tank.hp;   // un segmento por impacto
     const segs = Array.from({ length: n }, (_, i) => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(seg, 5), new THREE.MeshBasicMaterial({ color: '#5c5', transparent: true }));
@@ -1654,7 +1686,7 @@ const Render = (() => {
     const back = new THREE.Mesh(new THREE.PlaneGeometry(n * (seg + gap) + 2.5, 8.5), new THREE.MeshBasicMaterial({ color: '#111', transparent: true, opacity: 0.85 }));   // contorno oscuro: se lee sobre la hierba
     back.visible = SHOW_HP; bar.add(back); segs.push(back); back.isBack = true;
     scene.add(g, bar);
-    return { g, turret, pivot, segs, bar, paint, animate, wreck, scorchFade, addMark, clearHits, color: tankColor(t) };
+    return { g, turret, pivot, segs, bar, paint, animate, wreck, scorchFade, addMark, clearHits, lod, color: tankColor(t) };
   }
   const aimRing = new THREE.Mesh(new THREE.RingGeometry(CFG.lob.splash - 3, CFG.lob.splash, 40),
                                  new THREE.MeshBasicMaterial({ color: '#c22', transparent: true, opacity: 0.8 }));
@@ -2098,6 +2130,9 @@ const Render = (() => {
     btn.onclick = () => { P.on = !P.on; btn.classList.toggle('on', P.on); box.hidden = !P.on; reset(); lastNow = 0; };
     P.applyCull = () => scene.traverse(o => { if (o.userData.chunk) o.frustumCulled = P.cull; });
     cb.onclick = () => { P.cull = cullOn = !P.cull; P.applyCull(); cb.textContent = 'Culling por trozos: ' + (P.cull ? 'ON' : 'OFF'); cb.classList.toggle('off', !P.cull); reset(); lastNow = 0; };
+    const lb = document.getElementById('profLod');
+    lb.onclick = () => { lodOn = !lodOn; lb.textContent = 'LODs: ' + (lodOn ? 'ON' : 'OFF'); lb.classList.toggle('off', !lodOn); reset(); lastNow = 0; };
+    stop(lb); stop(cb);
     const k = x => x >= 1e6 ? (x / 1e6).toFixed(2) + ' M' : x >= 1e3 ? (x / 1e3).toFixed(1) + ' k' : String(Math.round(x));
     P.render = ms => { if (!P.on) return; const now = performance.now();
       if (lastNow) { const dt = now - lastNow; W.n++; W.dt += dt; W.dtMax = Math.max(W.dtMax, dt); if (dt > 1000 / 45) W.slow++; }
@@ -2117,6 +2152,7 @@ const Render = (() => {
           'Vértices         ' + k((W.v + W.sv) / n) + '  (pantalla ' + k(W.v / n) + ', sombras ' + k(W.sv / n) + ')',
           'Triángulos       ' + k(W.tri / n),
           'Objetos visibles ' + objs + '  (instancias ' + k(inst) + ')',
+          'LOD obstáculos   ' + wallLods.reduce((a, L) => a + L.hi.count, 0) + ' cerca, ' + wallLods.reduce((a, L) => a + L.lo.count, 0) + ' lejos  (tanques lejos ' + [...meshes.tank.values()].filter(m => m.far).length + ')',
           'Partículas       ' + (smokeCubes.count + dustCubes.count) + '  (humo ' + smokeCubes.count + ', polvo ' + dustCubes.count + ')',
           '', '<b>GPU y memoria</b>',
           'Resolución       ' + cv.width + '×' + cv.height + '  (pixel ratio ' + pixelRatio.toFixed(2) + ')',
@@ -2167,6 +2203,7 @@ const Render = (() => {
       m.hp = t.hp;
       const hit = Math.max(0, 1 - (now - (m.hitAt || -1e9)) / 450);
       if (!t.dead) { const k = clamp((t.stun || 0) / CFG.fire.stun, 0, 1); m.animate(now, k * k * (3 - 2 * k), m.move, hit); }
+      m.far = lodOn && !edit.on && camera.position.distanceTo(m.g.position) > LOD_D; m.lod(m.far);
       if (t.dead) m.scorchFade(s.phase === 'menu' ? 0 : clamp((DEBRIS_LIFE - (s.t - (t.deadAt || 0))) / 1.2, 0, 1));   // la mancha se va con los cachitos
       if (t.hp < CFG.tank.hp && s.phase !== 'menu') {   // humo: con 2 vidas un poco, con 1 mucho; los restos siguen humeando
         m.smoke = 0;   // sin humo extra: al morir solo la humareda de la explosión (deathBurst)   // vivo: sin humo (ahora hay barras de vida)   // muerto: humea un poco y se acaba
@@ -2237,6 +2274,7 @@ const Render = (() => {
     drawBoard(s, localId, !Attract.on && ((over && now - overAt > 3000) || Keyboard.board() || Touch.board()), !over);   // al acabar: 3 s de cámara al ganador y luego el ranking
     overBtns.hidden = Attract.on || !(me.dead || over); overBtns.dataset.over = over;
     overlay.classList.toggle('spec', !!me.dead && !over && !Attract.on); overlay.classList.toggle('over', over);   // espectador: botones abajo para no tapar la vista
+    updateWallLods(); updateChunkLods();
     const r0 = performance.now(); renderer.render(scene, camera); Prof.render(performance.now() - r0);
   };
 })();
